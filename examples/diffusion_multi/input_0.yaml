@@ -1,0 +1,68 @@
+%YAML 1.1
+---
+ANONYMOUS:
+  verbosity: 0
+  debug level: 0
+  Mesh:
+    dimension: 2
+    shape: tri
+    xmin: 0.0
+    xmax: 1.0
+    ymin: 0.0
+    ymax: 1.0
+    NX: 8
+    NY: 8
+  Functions:
+    thermal source: 'A*exp(-((x-xpos)*(x-xpos) + (y-ypos)*(y-ypos))/(2*alpha*alpha))'
+    bx: '0.0'
+    by: '0.0'
+  Parameters: 
+    xpos: # True source position x
+      type: scalar
+      value: 0.35
+      usage: active
+    ypos: # True source position y
+      type: scalar
+      value: 0.65
+      usage: active
+    alpha:
+      type: scalar
+      value: 0.15
+      usage: inactive
+    A:
+      type: scalar
+      value: 35.367765131532295
+      usage: inactive
+  Physics: 
+    modules: thermal
+    Dirichlet conditions:
+      scalar data: true
+      e:
+        all boundaries: 0.0
+  Discretization:
+    order:
+      e: 1
+    quadrature: 2
+  Solver: 
+    solver: steady-state
+    workset size: 40
+    nonlinear TOL: 1.0e-07
+    max nonlinear iters: 10
+    use direct solver: true
+  Analysis: 
+    analysis type: forward+adjoint
+  Postprocess: 
+    response type: pointwise
+    verification: false
+    write solution: false
+    compute objective: true
+    compute responses: false
+    Objective functions:
+      e_val:
+        type: sensors
+        sensor points file: /git-repos/MParT/misc/diffusion_multisource/sensor_points.dat
+        sensor data file: /git-repos/MParT/misc/diffusion_multisource/sensor_data_true.dat # obs noise N(0.,0.2^2)
+        save sensor data: true
+        response: 'e'
+        weight: 1.0
+...
