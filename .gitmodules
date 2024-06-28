@@ -1,0 +1,9 @@
+[submodule "container/MrHyDE"]
+	path = container/MrHyDE
+	url = git@github.com:dannys4/MrHyDE.git
+[submodule "container/MrHyDEBind"]
+	path = container/MrHyDEBind
+	url = git@github.com:dannys4/MrHyDEBind.git
+[submodule "container/MParT"]
+	path = container/MParT
+	url = git@github.com:dannys4/MParT.git
