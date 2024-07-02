@@ -1,11 +1,11 @@
 [submodule "container/MrHyDE"]
-	path = container/MrHyDE
+	path = repos/MrHyDE
 	url = git@github.com:dannys4/MrHyDE.git
 	branch = observeInterface
 [submodule "container/MrHyDEBind"]
-	path = container/MrHyDEBind
+	path = repos/MrHyDEBind
 	url = git@github.com:dannys4/MrHyDEBind.git
 [submodule "container/MParT"]
-	path = container/MParT
+	path = repos/MParT
 	url = git@github.com:dannys4/MParT.git
 	branch = compactMC_binding
