@@ -1,12 +1,11 @@
 services:
   multilevel_inference:
     platform: "linux/amd64"
-    image: dgsharp/mrhydebind:multilevel_inf
+    image: dgsharp/mrhydebind:latest
     container_name: ml_inf
     ports:
       - "1234:1234"
     volumes:
-      - "./git-repos:/root/git-repos"
       - "./examples:/root/examples"
       - "./figs:/root/figs"
     command: tail -f /dev/null

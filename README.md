@@ -16,7 +16,7 @@ Next, we will need to build the container via
 docker compose build
 ```
 
-> This does _not_ build any of the packages, just ensures all dependencies are installed (the intention is to allow edits and recompilation of, e.g., MParT and MrHyDE without needing to rebuild the entire container).
+> This _will_ build all of the packages, which can take a while. If you want to skip this step, you can use the pre-built container on Docker Hub `dgsharp/mrhydebind:latest`, which is quite large.
 
 To run the container, you can use
 
@@ -24,3 +24,11 @@ To run the container, you can use
 docker compose up -d
 ```
 
+## Installing dependencies inside container
+To install the Julia dependencies inside the container, you can use
+
+```
+julia> using Pkg
+
+julia> Pkg.instantiate()
+```
