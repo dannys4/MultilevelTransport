@@ -1,5 +1,5 @@
 ### A Pluto.jl notebook ###
-# v0.19.42
+# v0.19.43
 
 using Markdown
 using InteractiveUtils
@@ -68,6 +68,7 @@ end; md"### Creating a pullback distribution"
 begin
 	rng = Xoshiro(8230482)
 	softmax(v) = exp.(v)/sum(exp.(v))
+	img_prefix = "/root/figs/diffusion_multi/"
 
 	" Helper function to create a two-dimensional tensor product quadrature "
 	function CreateQuadratureSquare(N_pts, quad_fcn = gausslegendre, lbs=(0.,0.), ubs=(1.,1.))
@@ -113,7 +114,7 @@ MrHyDE.Concurrency(), MParT.Concurrency()
 
 # ╔═╡ 96bf75e7-c382-4300-9cb3-1dd755f58df6
 begin
-	observation_setup_prefix = "/git-repos/MParT/misc/diffusion_multisource/input_"
+	observation_setup_prefix = "/root/examples/diffusion_multi/input_"
 	observation_setup_paths = [observation_setup_prefix*"$j.yaml" for j in 0:2]
 	params = ["xpos", "ypos"]
 	obs_interfaces = [ObservationInterface(path, params) for path in observation_setup_paths]
@@ -156,7 +157,7 @@ begin
 		scatter!(ax_j, ref_mean[1:1], ref_mean[2:2], color=:red, markersize=18)
 	end
 	Label(fig_models[0,:], "Unnormalized hierarchy of likelihoods", font=:bold, fontsize=20)
-	save("likelihoods_$(now()).pdf", fig_models)
+	save(img_prefix*"likelihoods_$(now()).pdf", fig_models)
 	fig_models
 end
 
@@ -256,7 +257,7 @@ end
 # ╔═╡ 1c3ca69c-f294-40d2-bfda-92f9c2ed1d8e
 begin
 	fig_quad1 = scatter(train_pts1_mat, color=train_wts1[:], markersize=30train_wts1[:]/maximum(train_wts1), axis=(;title="Likelihood evaluations", aspect=1., limits=(0.,1.,0.,1.)))
-	save("quadrature1_$(now()).pdf", fig_quad1)
+	save(img_prefix*"quadrature1_$(now()).pdf", fig_quad1)
 	fig_quad1
 end
 
@@ -296,7 +297,7 @@ begin
 	pullback_pdf1 = reshape(pullback_pdf1, length(fine_grid),:)
 	contourf!(ax_contour_pullback1, fine_grid, fine_grid, pullback_pdf1)
 	contourf!(ax_contour_true1, fine_grid, fine_grid, fine_grid_dens[1])
-	save("pullback1_$(now()).pdf", fig_contour1)
+	save(img_prefix*"pullback1_$(now()).pdf", fig_contour1)
 	fig_contour1
 end
 
@@ -392,7 +393,7 @@ begin
 	pullback_pdf2 = reshape(pullback_pdf2, length(fine_grid),:)
 	contourf!(ax_contour_pullback2, fine_grid, fine_grid, pullback_pdf2, levels=15)
 	contourf!(ax_contour_true2, fine_grid, fine_grid, exp.(-fine_grid_obs[2]/(obs_noise_var*2)), levels=15)
-	save("pullback2_$(now()).pdf", fig_contour2)
+	save(img_prefix*"pullback2_$(now()).pdf", fig_contour2)
 	fig_contour2
 end
 
@@ -436,7 +437,7 @@ begin
 	pullback_pdf3 = reshape(pullback_pdf3, length(fine_grid),:)
 	contourf!(ax_contour_pullback3, fine_grid, fine_grid, pullback_pdf3)
 	contourf!(ax_contour_true3, fine_grid, fine_grid, exp.(-fine_grid_obs[3]/(obs_noise_var*2)))
-	save("pullback3_$(now()).pdf", fig_contour3)
+	save(img_prefix*"pullback3_$(now()).pdf", fig_contour3)
 	fig_contour3
 end
 
