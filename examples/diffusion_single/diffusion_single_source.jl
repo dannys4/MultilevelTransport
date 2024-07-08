@@ -176,7 +176,7 @@ begin
 		scatter!(ax_j, ref_mean[1:1], ref_mean[2:2], color=:red, markersize=18)
 	end
 	Label(fig_models[0,:], "Unnormalized hierarchy of likelihoods", font=:bold, fontsize=20)
-	save("/git-repos/MParT/misc/diffusion_setups/likelihoods_$(now()).pdf", fig_models)
+	save("/root/figs/diffusion_single/likelihoods_$(now()).pdf", fig_models)
 	fig_models
 end
 
@@ -336,7 +336,7 @@ begin
 	ax_1_quad = Axis(fig_1_quad[1,1], title=L"Training Quadrature, $\ell(1)$", limits=(0.,1.,0.,1.), xlabel=L"\theta_1", ylabel=L"\theta_2")
 	sc = scatter!(ax_1_quad, train_pts1_mat, color=train_wts1[:], markersize=100sqrt.(train_wts1[:]/maximum(train_wts1)))
 	Colorbar(fig_1_quad[1,2], sc)
-	save("/git-repos/MParT/misc/diffusion_setups/quad1.pdf", fig_1_quad)
+	save("/root/figs/diffusion_single/quad1.pdf", fig_1_quad)
 	fig_1_quad
 end
 
@@ -357,7 +357,7 @@ begin
 	pullback_pdf1 = reshape(pullback_pdf1, length(fine_grid),:)
 	contourf!(ax_contour_pullback1, fine_grid, fine_grid, pullback_pdf1)
 	contourf!(ax_contour_true1, fine_grid, fine_grid, fine_grid_dens[1])
-	save("/git-repos/MParT/misc/diffusion_setups/pullback1_$(now()).pdf", fig_contour1)
+	save("/root/figs/diffusion_single/pullback1_$(now()).pdf", fig_contour1)
 	fig_contour1
 end
 
@@ -390,7 +390,7 @@ begin
 	ax_2_quad = Axis(fig_2_quad[1,1], limits=(0.,1.,0.,1.), xlabel=L"\theta_1", ylabel=L"\theta_2", title=L"Training Quadrature, $\ell(2)$")
 	sc_2_quad = scatter!(train_pts2_first, color=train_wts2[:], markersize=20sqrt.(train_wts2[:]/maximum(train_wts2)))
 	Colorbar(fig_2_quad[1,2], sc_2_quad)
-	save("/git-repos/MParT/misc/diffusion_setups/quad2_$(now()).pdf", fig_2_quad)
+	save("/root/figs/diffusion_single/quad2_$(now()).pdf", fig_2_quad)
 	fig_2_quad
 end
 
@@ -450,17 +450,6 @@ begin
 	end
 end
 
-# ╔═╡ f96e13ca-08fb-4c8e-bb12-779eb3428fcc
-# ╠═╡ disabled = true
-#=╠═╡
-begin
-	train_pts2_1d = train_pts2_first[1:1,1:floor(Int,sqrt(N_samps_2))]
-	train_wts2_1d = sum(train_wts2, dims=2)[:]
-	train_wts2_1d ./= sum(train_wts2_1d)
-	comp2_1d, res2_1d = TrainTransport_ML(maxOrder, train_pts2_1d, train_wts2_1d, comp1_1d)
-end
-  ╠═╡ =#
-
 # ╔═╡ af0269eb-4c3a-4c97-850f-f675e255cf2d
 function CreatePenalty(penalty, mset)
 	penalty_vec = zeros(size(mset))
@@ -503,7 +492,7 @@ begin
 	pullback_pdf2 = reshape(pullback_pdf2, length(fine_grid),:)
 	contourf!(ax_contour_pullback2, fine_grid, fine_grid, pullback_pdf2)
 	contourf!(ax_contour_true2, fine_grid, fine_grid, exp.(-fine_grid_obs[2]/(obs_noise_var*2)))
-	save("/git-repos/MParT/misc/diffusion_setups/pullback2_$(now()).pdf", fig_contour2)
+	save("/root/figs/diffusion_single/pullback2_$(now()).pdf", fig_contour2)
 	fig_contour2
 end
 
@@ -562,7 +551,7 @@ begin
 	pullback_pdf3 = reshape(pullback_pdf3, length(fine_grid),:)
 	contourf!(ax_contour_pullback3, fine_grid, fine_grid, pullback_pdf3)
 	contourf!(ax_contour_true3, fine_grid, fine_grid, exp.(-fine_grid_obs[3]/(obs_noise_var*2)))
-	save("/git-repos/MParT/misc/diffusion_setups/pullback3_$(now()).pdf", fig_contour3)
+	save("/root/figs/diffusion_single/pullback3_$(now()).pdf", fig_contour3)
 	fig_contour3
 end
 
@@ -620,7 +609,6 @@ coarse_err, fine_err, finest_err
 # ╟─e91e4025-77ec-4b5e-887e-f3742735c732
 # ╠═fda1fbb9-79e9-4df7-916c-65373fac1c6a
 # ╠═3260bc23-9279-4dad-97c8-93bf473e68f0
-# ╠═f96e13ca-08fb-4c8e-bb12-779eb3428fcc
 # ╠═af0269eb-4c3a-4c97-850f-f675e255cf2d
 # ╠═e7e192b2-fcd5-4e40-a5b9-82cdc9bc441b
 # ╟─1aaf4f48-7dab-4c83-aa32-f617909bba76
