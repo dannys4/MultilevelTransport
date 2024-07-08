@@ -88,7 +88,7 @@ ANONYMOUS:
     Objective functions:
       obj:
         type: sensors
-        sensor points file: /git-repos/MParT/misc/time_dep_cdr/sensor_points.dat
+        sensor points file: /root/examples/cdr/sensor_points.dat
         save sensor data: true
         response: 'c'
         weight: 1.0
