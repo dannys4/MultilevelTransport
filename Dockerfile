@@ -45,7 +45,7 @@ RUN echo 'export LD_LIBRARY_PATH=$LD_LIBRARY_PATH:/usr/local/lib' >> ~/.bashrc &
 
 ENV PATH=${CONDA_DIR}/bin:${JULIA_BASE_DIR}/julia/bin:$PATH
 
-COPY setup_env.sh /root/setup_env.sh
+COPY misc/* /root
 
 RUN --mount=type=bind,source=git-repos,target=/root/git-repos /root/setup_env.sh
 
