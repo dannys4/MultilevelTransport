@@ -60,7 +60,7 @@ ANONYMOUS:
     Objective functions:
       obj:
         type: sensors
-        sensor points file: /git-repos/MParT/misc/diffusion_setups/sensor_points.dat
+        sensor points file: /root/examples/diffusion_single/sensor_points.dat
         save sensor data: true
         response: 'e'
         weight: 1.0
