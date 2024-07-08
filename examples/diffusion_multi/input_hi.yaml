@@ -60,8 +60,8 @@ ANONYMOUS:
     Objective functions:
       e_val:
         type: sensors
-        sensor points file: /git-repos/MParT/misc/diffusion_multisource/sensor_points.dat
-        sensor data file: /git-repos/MParT/misc/diffusion_multisource/sensor_data_true.dat # obs noise N(0.,0.2^2)
+        sensor points file: /root/examples/diffusion_multi/sensor_points.dat
+        sensor data file: /root/examples/diffusion_multi/sensor_data_true.dat # obs noise N(0.,0.2^2)
         save sensor data: true
         response: 'e'
         weight: 1.0
