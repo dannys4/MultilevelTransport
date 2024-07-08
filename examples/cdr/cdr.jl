@@ -1,5 +1,5 @@
 ### A Pluto.jl notebook ###
-# v0.19.42
+# v0.19.43
 
 using Markdown
 using InteractiveUtils
@@ -12,7 +12,7 @@ begin
 end
 
 # ╔═╡ 5d8d3bf4-aaef-491c-8575-ca3755d5d020
-using MrHyDE, MParT, Distributions, CairoMakie, NLopt, Statistics, Random, Optimization, OptimizationOptimisers, FastGaussQuadrature, Dates, LinearAlgebra
+using MrHyDE, MParT, Distributions, CairoMakie, NLopt, Statistics, Random, Optimization, OptimizationOptimisers, FastGaussQuadrature, Dates, LinearAlgebra, PlutoUI
 
 # ╔═╡ 4ed5e1bd-fb9a-40fc-b2b7-2dba4136c1e0
 html"""
@@ -104,21 +104,11 @@ begin
 	sensor_loc = read_file_to_matrix("true_soln_grid.dat")
 end
 
-# ╔═╡ 03beb814-a82d-4f4b-8857-55d3ef6040d1
-begin
-	time = Observable(1)
-	data_t = @lift sensor_data[2:end,$time]
-	fig, ax, pl = heatmap(sensor_loc[:,1], sensor_loc[:,2], data_t, figure=(;size=(300,250)))
-	Colorbar(fig[1,2], pl)
-	CairoMakie.Makie.Record(fig, 1:size(sensor_data,2), framerate=5) do i
-		time[] = i
-	end
-end
-
 # ╔═╡ 3dee34b6-7e91-4223-bfad-6125c88212ae
 begin
 	rng = Xoshiro(8230482)
 	softmax(v) = exp.(v)/sum(exp.(v))
+	img_prefix = "/root/figs/diffusion_multi/"
 
 	" Helper function to create a two-dimensional tensor product quadrature "
 	function CreateQuadratureSquare(N_pts, quad_fcn = gausslegendre, lbs=(0.,0.), ubs=(1.,1.))
@@ -158,6 +148,21 @@ begin
 	end
 	md"### Helper functions"
 end
+
+# ╔═╡ 03beb814-a82d-4f4b-8857-55d3ef6040d1
+begin
+	time = Observable(1)
+	data_t = @lift sensor_data[2:end,$time]
+	fig, ax, pl = heatmap(sensor_loc[:,1], sensor_loc[:,2], data_t, figure=(;size=(300,250)))
+	Colorbar(fig[1,2], pl)
+	soln_recording_fname = img_prefix*"true_soln_$(now()).mp4"
+	record(fig, soln_recording_fname, 1:size(sensor_data,2), framerate=5) do i
+		time[] = i
+	end
+end
+
+# ╔═╡ ecf4e020-e07b-41b2-9ec9-8cc1973c3eef
+PlutoUI.LocalResource(soln_recording_fname)
 
 # ╔═╡ d4a02a1d-2ee5-4adf-bb5e-e7e8389a7d2e
 begin
@@ -219,7 +224,7 @@ begin
 			contourf!(ax_2d_ij, fine_grid, fine_grid, marginals_2d[:,:,contour_idx])
 		end
 	end
-	save("density_matrix_$(now()).pdf", fig_models)
+	save(img_prefix*"density_matrix_$(now()).pdf", fig_models)
 	fig_models
 end
 
@@ -232,7 +237,8 @@ end
 # ╠═5d8d3bf4-aaef-491c-8575-ca3755d5d020
 # ╟─9944f50f-866e-492d-bf05-c8814c446e6d
 # ╠═65c0455b-75b4-49ee-8eb1-ff1fa5b79b94
-# ╟─03beb814-a82d-4f4b-8857-55d3ef6040d1
+# ╠═03beb814-a82d-4f4b-8857-55d3ef6040d1
+# ╠═ecf4e020-e07b-41b2-9ec9-8cc1973c3eef
 # ╠═3dee34b6-7e91-4223-bfad-6125c88212ae
 # ╠═c2d8356f-e502-4315-b609-8eeb3cbe333f
 # ╠═d4a02a1d-2ee5-4adf-bb5e-e7e8389a7d2e
