@@ -35,6 +35,43 @@ html"""
 </style>
 """
 
+# ╔═╡ 78267939-6f59-4595-b4c8-ce3d1e9ce6fe
+struct PullbackDistribution_1{T,R} <: ContinuousMultivariateDistribution
+	trimap::T
+	reference::R
+	function PullbackDistribution_1(trimap::_T, reference::_R) where {_T,_R}
+		inDim = inputDim(trimap)
+		@assert outputDim(trimap) == length(reference) "Map output must be same dimension as reference"
+		new{_T,_R}(trimap, reference)
+	end
+end; md"### Creating a pullback distribution"
+
+# ╔═╡ 8f6489ec-ee97-492e-a084-1e1ac451a89c
+begin
+	PullbackDistribution = PullbackDistribution_1
+	Base.length(d::PullbackDistribution) = inputDim(d.trimap)
+	Distributions.sampler(d::PullbackDistribution) = d
+	Base.eltype(d::PullbackDistribution) = Float64
+	function Distributions._rand!(rng::AbstractRNG, d::PullbackDistribution, x::AbstractMatrix{<:Real})
+		n_pts = size(x,2)
+		@assert inputDim(d.trimap) == outputDim(d.trimap) "Only square maps supported for pullback sampling right now"
+		Distributions._rand!(rng, d.reference, x)
+		prefix = Matrix{Float64}(undef, 0, n_pts)
+		x .= Inverse(d.trimap, prefix, x)
+	end
+	function Distributions._logpdf!(r::AbstractArray{<:Real}, d::PullbackDistribution, x::AbstractMatrix{<:Real})
+		n_pts = size(r,2)
+		@assert length(r) == size(x,2) "out and pts must be the same dimension"
+		targ_to_ref = Evaluate(d.trimap, x)
+		out = LogDeterminant(d.trimap, x)
+		if outputDim(d.trimap) == 1 && !isa(d.reference, PullbackDistribution)
+			targ_to_ref = vec(targ_to_ref)
+		end
+		logpdf!(r, d.reference, targ_to_ref)
+		r .+= out
+	end
+end
+
 # ╔═╡ 69410225-83be-4434-87ad-a64b37cfc431
 begin
 	rng = Xoshiro(8230482)
@@ -79,43 +116,6 @@ begin
 	md"### Helper functions"
 end
 
-# ╔═╡ 78267939-6f59-4595-b4c8-ce3d1e9ce6fe
-struct PullbackDistribution_1{T,R} <: ContinuousMultivariateDistribution
-	trimap::T
-	reference::R
-	function PullbackDistribution_1(trimap::_T, reference::_R) where {_T,_R}
-		inDim = inputDim(trimap)
-		@assert outputDim(trimap) == length(reference) "Map output must be same dimension as reference"
-		new{_T,_R}(trimap, reference)
-	end
-end; md"### Creating a pullback distribution"
-
-# ╔═╡ 8f6489ec-ee97-492e-a084-1e1ac451a89c
-begin
-	PullbackDistribution = PullbackDistribution_1
-	Base.length(d::PullbackDistribution) = inputDim(d.trimap)
-	Distributions.sampler(d::PullbackDistribution) = d
-	Base.eltype(d::PullbackDistribution) = Float64
-	function Distributions._rand!(rng::AbstractRNG, d::PullbackDistribution, x::AbstractMatrix{<:Real})
-		n_pts = size(x,2)
-		@assert inputDim(d.trimap) == outputDim(d.trimap) "Only square maps supported for pullback sampling right now"
-		Distributions._rand!(rng, d.reference, x)
-		prefix = Matrix{Float64}(undef, 0, n_pts)
-		x .= Inverse(d.trimap, prefix, x)
-	end
-	function Distributions._logpdf!(r::AbstractArray{<:Real}, d::PullbackDistribution, x::AbstractMatrix{<:Real})
-		n_pts = size(r,2)
-		@assert length(r) == size(x,2) "out and pts must be the same dimension"
-		targ_to_ref = Evaluate(d.trimap, x)
-		out = LogDeterminant(d.trimap, x)
-		if outputDim(d.trimap) == 1 && !isa(d.reference, PullbackDistribution)
-			targ_to_ref = vec(targ_to_ref)
-		end
-		logpdf!(r, d.reference, targ_to_ref)
-		r .+= out
-	end
-end
-
 # ╔═╡ 06e468f2-0d57-4528-b567-3ce0e48f7d67
 md"""
 ### Make sure MrHyDE and MParT are started
@@ -131,7 +131,7 @@ md"""
 
 # ╔═╡ 44ac39ea-213f-4283-ab88-1a8967f4d507
 begin
-	observation_setup_prefix = "/git-repos/MParT/misc/diffusion_setups/input_"
+	observation_setup_prefix = "/root/examples/diffusion_single/input_"
 	observation_setup_paths = [observation_setup_prefix*"$j.yaml" for j in 0:2]
 	params = ["xpos", "ypos"]
 	obs_interfaces = [ObservationInterface(path, params) for path in observation_setup_paths]
@@ -450,6 +450,17 @@ begin
 	end
 end
 
+# ╔═╡ f96e13ca-08fb-4c8e-bb12-779eb3428fcc
+# ╠═╡ disabled = true
+#=╠═╡
+begin
+	train_pts2_1d = train_pts2_first[1:1,1:floor(Int,sqrt(N_samps_2))]
+	train_wts2_1d = sum(train_wts2, dims=2)[:]
+	train_wts2_1d ./= sum(train_wts2_1d)
+	comp2_1d, res2_1d = TrainTransport_ML(maxOrder, train_pts2_1d, train_wts2_1d, comp1_1d)
+end
+  ╠═╡ =#
+
 # ╔═╡ af0269eb-4c3a-4c97-850f-f675e255cf2d
 function CreatePenalty(penalty, mset)
 	penalty_vec = zeros(size(mset))
@@ -477,17 +488,6 @@ function TrainTransport_ML(maxOrder, train_pts, train_wts, prev_map; basisType="
 	SetCoeffs(trimap, res.u)
 	trimap, res
 end
-
-# ╔═╡ f96e13ca-08fb-4c8e-bb12-779eb3428fcc
-# ╠═╡ disabled = true
-#=╠═╡
-begin
-	train_pts2_1d = train_pts2_first[1:1,1:floor(Int,sqrt(N_samps_2))]
-	train_wts2_1d = sum(train_wts2, dims=2)[:]
-	train_wts2_1d ./= sum(train_wts2_1d)
-	comp2_1d, res2_1d = TrainTransport_ML(maxOrder, train_pts2_1d, train_wts2_1d, comp1_1d)
-end
-  ╠═╡ =#
 
 # ╔═╡ e7e192b2-fcd5-4e40-a5b9-82cdc9bc441b
 trimap2, res2 = TrainTransport_ML(3, train_pts2_mat, train_wts2[:], trimap1, L2_penalty=order->1e-1*(order-1)^2)

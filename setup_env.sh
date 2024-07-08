@@ -26,7 +26,7 @@ ninja install
 mkdir -p /root/build/MrHyDEBind
 cd /root/build/MrHyDEBind
 cmake \
-    -DMRHYDEBIND_FETCH_DEPS=OFF \
+    -DMRHYDE_FETCH_DEPS=OFF \
     -GNinja \
     /root/git-repos/MrHyDEBind
 ninja install

@@ -1,7 +1,7 @@
 services:
   multilevel_inference:
     platform: "linux/amd64"
-    image: dgsharp/mrhydebind:latest
+    image: dgsharp/mrhydebind:multilevel_inf
     container_name: ml_inf
     ports:
       - "1234:1234"

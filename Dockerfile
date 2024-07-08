@@ -47,6 +47,8 @@ ENV PATH=${CONDA_DIR}/bin:${JULIA_BASE_DIR}/julia/bin:$PATH
 
 COPY setup_env.sh /root/setup_env.sh
 
+RUN --mount=type=bind,source=git-repos,target=/root/git-repos /root/setup_env.sh
+
 WORKDIR /root
 
 CMD ["/bin/bash"]
