@@ -10,8 +10,8 @@ ANONYMOUS:
     xmax: 1.0
     ymin: 0.0
     ymax: 1.0
-    NX: 64
-    NY: 64
+    NX: 128
+    NY: 128
   Functions:
     source: '0.'
     xvel:  'vel'
@@ -20,7 +20,7 @@ ANONYMOUS:
     diffusion: '0.05'
     SUPG tau: '0.00'
     bubble1: '-((x-xpos1)*(x-xpos1) + (y-ypos1)*(y-ypos1))/(2*alpha*alpha)'
-    bubble2: '-((x-xpos2)*(x-xpos2) + (y-ypos2)*(y-ypos2))/(2*alpha*alpha)'
+    bubble2: '-((x-xpos2)*(x-xpos2) + (y-ypos2)*(y-ypos2))/(0.5*alpha*alpha)'
   Parameters: 
     xpos1: # True source position x
       type: scalar
@@ -69,7 +69,7 @@ ANONYMOUS:
     quadrature: 2
   Solver:
     solver: transient
-    workset size: 100 
+    workset size: 100
     nonlinear TOL: 1.0e-07
     max nonlinear iters: 10
     final time: 10.0e-1
@@ -77,7 +77,7 @@ ANONYMOUS:
     transient Butcher tableau: BWE
     use direct solver: true
     use strong DBCs: true
-  Analysis: 
+  Analysis:
     analysis type: forward
   Postprocess:
     response type: pointwise
@@ -88,7 +88,7 @@ ANONYMOUS:
     Objective functions:
       obj:
         type: sensors
-        sensor points file: /root/examples/cdr/true_soln_grid.dat
+        sensor points file: /root/examples/cdr/sensor_points.dat
         save sensor data: true
         response: 'c'
         weight: 1.0
