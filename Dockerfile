@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1
+# syntax=docker/dockerfile:2
 FROM dgsharp/mrhyde:serial_dev
 
 EXPOSE 1234
@@ -6,7 +6,7 @@ SHELL ["/bin/bash", "-c"]
 
 RUN rm -rf /git-repos
 
-ENV MINIFORGE_INSTALLER=https://github.com/conda-forge/miniforge/releases/latest/download/Miniforge3-Linux-x86_64.sh \
+ENV MINICONDA_INSTALLER=https://repo.anaconda.com/miniconda/Miniconda3-py312_24.5.0-0-Linux-x86_64.sh \
     JULIA_VERSION=1.10.4 \
     JULIA_INSTALLER=https://julialang-s3.julialang.org/bin/linux/x64/1.10/julia-1.10.4-linux-x86_64.tar.gz \
     JULIA_BASE_DIR=/opt \
@@ -18,9 +18,9 @@ RUN apt-get update && apt-get install -y \
     bzip2 \
     vim \
     && apt-get clean &&\
-    wget --quiet ${MINIFORGE_INSTALLER} -O /tmp/miniforge.sh && \
-    /bin/bash /tmp/miniforge.sh -b -p ${CONDA_DIR} && \
-    rm /tmp/miniforge.sh
+    wget --quiet ${MINICONDA_INSTALLER} -O /tmp/miniconda.sh && \
+    /bin/bash /tmp/miniconda.sh -b -p ${CONDA_DIR} && \
+    rm /tmp/miniconda.sh
 
 RUN ${CONDA_DIR}/bin/conda update -n base -c defaults conda && \
     ${CONDA_DIR}/bin/conda clean -ya && \
