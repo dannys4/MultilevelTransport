@@ -159,10 +159,8 @@ begin
 	record(fig, soln_recording_fname, 1:size(sensor_data,2), framerate=5) do i
 		time[] = i
 	end
+	PlutoUI.LocalResource(soln_recording_fname)
 end
-
-# ╔═╡ ecf4e020-e07b-41b2-9ec9-8cc1973c3eef
-PlutoUI.LocalResource(soln_recording_fname)
 
 # ╔═╡ d4a02a1d-2ee5-4adf-bb5e-e7e8389a7d2e
 begin
@@ -177,7 +175,7 @@ end; md"### Initialize MrHyDE models"
 
 # ╔═╡ 57e45b60-86c9-4a4d-b136-095a81078a5b
 begin
-	fine_grid = 0.:0.2:1.
+	fine_grid = 0.:0.25:1.
 	fine_grid_mesh = [fine_grid[[idx[j] for j in 1:length(params)]] for idx in CartesianIndices(ntuple(_->1:length(fine_grid),length(params)))]
 	fine_grid_mat = collect(fine_grid')
 	fine_grid_mesh_mat = reduce(hcat, fine_grid_mesh)
@@ -238,7 +236,6 @@ end
 # ╟─9944f50f-866e-492d-bf05-c8814c446e6d
 # ╠═65c0455b-75b4-49ee-8eb1-ff1fa5b79b94
 # ╠═03beb814-a82d-4f4b-8857-55d3ef6040d1
-# ╠═ecf4e020-e07b-41b2-9ec9-8cc1973c3eef
 # ╠═3dee34b6-7e91-4223-bfad-6125c88212ae
 # ╠═c2d8356f-e502-4315-b609-8eeb3cbe333f
 # ╠═d4a02a1d-2ee5-4adf-bb5e-e7e8389a7d2e

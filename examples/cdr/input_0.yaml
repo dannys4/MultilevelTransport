@@ -20,7 +20,7 @@ ANONYMOUS:
     diffusion: '0.05'
     SUPG tau: '0.00'
     bubble1: '-((x-xpos1)*(x-xpos1) + (y-ypos1)*(y-ypos1))/(2*alpha*alpha)'
-    bubble2: '-((x-xpos2)*(x-xpos2) + (y-ypos2)*(y-ypos2))/(2*alpha*alpha)'
+    bubble2: '-((x-xpos2)*(x-xpos2) + (y-ypos2)*(y-ypos2))/(0.5*alpha*alpha)'
   Parameters: 
     xpos1: # True source position x
       type: scalar
