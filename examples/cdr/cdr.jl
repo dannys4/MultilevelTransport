@@ -108,7 +108,7 @@ end
 begin
 	rng = Xoshiro(8230482)
 	softmax(v) = exp.(v)/sum(exp.(v))
-	img_prefix = "/root/figs/diffusion_multi/"
+	img_prefix = "/root/figs/cdr/"
 
 	" Helper function to create a two-dimensional tensor product quadrature "
 	function CreateQuadratureSquare(N_pts, quad_fcn = gausslegendre, lbs=(0.,0.), ubs=(1.,1.))
@@ -128,7 +128,7 @@ begin
 	end
 
 	function CreateQuadratureSquare_vecs(N_pts, lbs=(0.,0.), ubs=(1.,1.), quad_fcn = gausslegendre)
-		pts1d, wts_1d = gausslegendre(floor(Int, sqrt(N_pts)))
+		pts1d, wts_1d = quad_fcn(floor(Int, sqrt(N_pts)))
 		@. pts1d = (pts1d + 1)/2
 		pts1d_x = pts1d*(ubs[1]-lbs[1]) .+ lbs[1]
 		pts1d_y = pts1d*(ubs[2]-lbs[2]) .+ lbs[2]
@@ -246,4 +246,3 @@ end
 # ╠═10764e05-5887-4961-92ad-e03a11724b15
 # ╠═7fa2073b-7703-4b06-aac1-9d385a31715e
 # ╠═b13d7a69-854f-4011-9b74-c29673c5b6d5
-# ╠═24223fee-0013-4fd8-bf3d-c284483d9c0e
