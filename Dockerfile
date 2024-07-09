@@ -38,7 +38,7 @@ RUN wget --quiet ${JULIA_INSTALLER} -O /tmp/julia.tar.gz && \
     mv ${JULIA_BASE_DIR}/julia-${JULIA_VERSION} ${JULIA_BASE_DIR}/julia && \
     ${JULIA_BASE_DIR}/julia/bin/julia -e 'using Pkg; Pkg.add(Pkg.PackageSpec("CxxWrap",v"0.14.2"))'
 
-RUN echo 'export LD_LIBRARY_PATH=$LD_LIBRARY_PATH:/usr/local/lib' >> ~/.bashrc && \
+RUN echo 'export LD_LIBRARY_PATH=$LD_LIBRARY_PATH:/usr/local/lib:/usr/local/julia:/usr/local/python' >> ~/.bashrc && \
     echo 'export PYTHONPATH=$PYTHONPATH:/usr/local/python' >> ~/.bashrc && \
     echo '[bee5971c-294f-5168-9fcd-9fb3c811d495]' >> ~/.julia/artifacts/Overrides.toml && \
     echo 'MParT = "/usr/local"' >> ~/.julia/artifacts/Overrides.toml
