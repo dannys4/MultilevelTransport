@@ -29,9 +29,16 @@ html"""
 </style>
 """
 
+# ╔═╡ 3dee34b6-7e91-4223-bfad-6125c88212ae
+begin
+	rng = Xoshiro(8230482)
+	softmax(v) = exp.(v)/sum(exp.(v))
+	img_prefix = "/root/figs/cdr/"
+end
+
 # ╔═╡ f3895e98-e4de-466f-99e4-752ae22fc0db
 """
-    scattermat(dataset;markersize=2,opacity=0.5,color=0,resolution=(700,700), gridlayout=nothing, row_offset=0, col_offset=0, kwargs...)
+    scattermat(dataset;markersize=2,color=:red, gridlayout=nothing, row_offset=0, col_offset=0, kwargs...)
 Scatterplot matrix of dataset, where each row is a variable and each column is a sample.
 """
 function scattermat(dataset;markersize=2,color=:red,bins=50,gridlayout=nothing, row_offset=0, col_offset=0, add_hist=true, lims = nothing, kwargs...)
@@ -67,7 +74,7 @@ function scattermat(dataset;markersize=2,color=:red,bins=50,gridlayout=nothing, 
     colgap!(gg, 5)
     rowgap!(gg, 5)
     isnothing(fig) ? gridlayout : fig
-end
+end;
 
 # ╔═╡ ff194847-1735-43c1-b585-b8fa04e97005
 begin
@@ -179,51 +186,6 @@ begin
 	sensor_loc = read_file_to_matrix("true_soln_grid.dat")
 end
 
-# ╔═╡ 3dee34b6-7e91-4223-bfad-6125c88212ae
-begin
-	rng = Xoshiro(8230482)
-	softmax(v) = exp.(v)/sum(exp.(v))
-	img_prefix = "/root/figs/cdr/"
-
-	" Helper function to create a two-dimensional tensor product quadrature "
-	function CreateQuadratureSquare(N_pts, quad_fcn = gausslegendre, lbs=(0.,0.), ubs=(1.,1.))
-		N_pts_1d = floor(Int, sqrt(N_pts))
-		(N_pts_1d*N_pts_1d) != N_pts && @info "using $(N_pts_1d*N_pts_1d) points"
-		pts, wts = quad_fcn(N_pts_1d)
-		N_pts_1d = length(pts)
-		@. pts = (pts + 1)/2
-		wts ./= 2
-		pts_x = repeat(pts*(ubs[1]-lbs[1]) .+ lbs[1], N_pts_1d)
-		pts_y = repeat(pts*(ubs[2]-lbs[2]) .+ lbs[2], 1, N_pts_1d)'[:]
-		quad_pts = vcat(pts_x', pts_y')
-		wts_x = repeat(wts, N_pts_1d)
-		wts_y = repeat(wts, 1, N_pts_1d)'[:]
-		quad_wts = wts_x .* wts_y
-		quad_pts, quad_wts
-	end
-
-	function CreateQuadratureSquare_vecs(N_pts, lbs=(0.,0.), ubs=(1.,1.), quad_fcn = gausslegendre)
-		pts1d, wts_1d = quad_fcn(floor(Int, sqrt(N_pts)))
-		@. pts1d = (pts1d + 1)/2
-		pts1d_x = pts1d*(ubs[1]-lbs[1]) .+ lbs[1]
-		pts1d_y = pts1d*(ubs[2]-lbs[2]) .+ lbs[2]
-		wts_1d ./= 2
-		train_pts = [[p1,p2] for p1 in pts1d_x, p2 in pts1d_y]
-		train_pts1d = collect(pts1d_x')
-		train_wts = [exp(log(w1)+log(w2)) for w1 in wts_1d, w2 in wts_1d]
-		train_pts, train_wts, train_pts1d
-	end
-
-	" logpdf of a pullback distribution "
-	function pullback_logpdf(trimap, grid, reference_dist)
-		map_evals = Evaluate(trimap, grid)
-		composed_logpdf = logpdf(reference_dist, map_evals)[:]
-		map_logdets = LogDeterminant(trimap, grid)
-		composed_logpdf + map_logdets
-	end
-	md"### Helper functions"
-end
-
 # ╔═╡ 03beb814-a82d-4f4b-8857-55d3ef6040d1
 begin
 	time = Observable(1)
@@ -292,25 +254,16 @@ begin
 	end
 end; md"### Create tensorized quadrature rules"
 
-# ╔═╡ 785d5808-51c1-4c97-b454-0e926be228f4
-begin
-	pp,ww = CreateTensorQuadrature(gausslegendre(8)...,4)
-	scattermat(pp, color=(ww.-minimum(ww))/(maximum(ww)-minimum(ww)), add_hist=false, markersize = 30ww/maximum(ww))
-	# colorscale = maximum(ww)-minimum(ww)
-	# scales = (ww .- minimum(ww)) ./ (maximum(ww)-minimum(ww))
-	# scatter(pp[1:2,:], color= )
-end
-
 # ╔═╡ d4a02a1d-2ee5-4adf-bb5e-e7e8389a7d2e
 begin
 	observation_setup_prefix = "input_"
-	observation_setup_paths = [observation_setup_prefix*"$j.yaml" for j in 0:0]
+	observation_setup_paths = [observation_setup_prefix*"$j.yaml" for j in 0:2]
 	params = ["xpos1", "ypos1","xpos2", "ypos2"]
 	obs_interfaces = [ObservationInterface(path, params) for path in observation_setup_paths]
 	# obs_interface_hi = ObservationInterface(observation_setup_prefix*"hi.yaml", params)
 	obs_noise_var = 0.4^2
 	dim = length(params)
-	use_serialized = true
+	use_serialized = false
 end; md"### Initialize MrHyDE models"
 
 # ╔═╡ 57e45b60-86c9-4a4d-b136-095a81078a5b
@@ -588,17 +541,20 @@ trimap1_qmc, res1_qmc = TrainTransport(maxOrder, train_pts_qmc1, train_wts_qmc1,
 
 # ╔═╡ 7ee9e83d-3773-494a-acfc-6d134e524556
 begin
+	fine_grid_pullback_tt = 0:0.05:1.0
+	fine_grid_pullback_tt_mesh = [fine_grid_pullback_tt[[idx[j] for j in 1:length(params)]] for idx in CartesianIndices(ntuple(_->1:length(fine_grid_pullback_tt),dim))]
+	fine_grid_pullback_tt_mesh_mat = reduce(hcat, fine_grid_pullback_tt_mesh)
 	pullback_trimap_qmc1 = PullbackDistribution(trimap1_qmc, product_distribution(fill(Uniform(), dim)))
-	pullback_pdf_qmc1 = zeros(size(fine_grid_pullback_mesh_mat,2))
-	Distributions.pdf!(pullback_pdf_qmc1, pullback_trimap_qmc1, fine_grid_pullback_mesh_mat)
-	pullback_pdf_qmc1 = reshape(pullback_pdf_qmc1, ntuple(_->length(fine_grid_pullback), dim))
+	pullback_pdf_qmc1 = zeros(size(fine_grid_pullback_tt_mesh_mat,2))
+	Distributions.pdf!(pullback_pdf_qmc1, pullback_trimap_qmc1, fine_grid_pullback_tt_mesh_mat)
+	pullback_pdf_qmc1 = reshape(pullback_pdf_qmc1, ntuple(_->length(fine_grid_pullback_tt), dim))
 	pullback_pdf_qmc1_fname = img_prefix*"pullback_pdf_qmc1_$(now()).jld2"
 	@save pullback_pdf_qmc1_fname pullback_pdf_qmc1
 	marginals_1d_pullback_qmc, marginals_2d_pullback_qmc = get_all_marginal_densities(pullback_pdf_qmc1)
 end
 
 # ╔═╡ e36480ea-36a7-4156-a664-bb67f92266c1
-CreateMarginalDensityPlot(dim, fine_grid_pullback, marginals_1d_pullback_qmc, marginals_2d_pullback_qmc, "pullback_marginals_qmc")
+CreateMarginalDensityPlot(dim, fine_grid_pullback_tt, marginals_1d_pullback_qmc, marginals_2d_pullback_qmc, "pullback_marginals_qmc")
 
 # ╔═╡ Cell order:
 # ╠═71b6f868-34b5-11ef-169a-615ede727cae
@@ -610,10 +566,9 @@ CreateMarginalDensityPlot(dim, fine_grid_pullback, marginals_1d_pullback_qmc, ma
 # ╠═ecf4e020-e07b-41b2-9ec9-8cc1973c3eef
 # ╠═3dee34b6-7e91-4223-bfad-6125c88212ae
 # ╠═d8804329-aba9-42e8-814a-d69410a79caf
-# ╠═f3895e98-e4de-466f-99e4-752ae22fc0db
+# ╟─f3895e98-e4de-466f-99e4-752ae22fc0db
 # ╠═ff194847-1735-43c1-b585-b8fa04e97005
 # ╠═d785a49a-f15e-4639-8322-55647a755572
-# ╠═785d5808-51c1-4c97-b454-0e926be228f4
 # ╠═c2d8356f-e502-4315-b609-8eeb3cbe333f
 # ╠═d4a02a1d-2ee5-4adf-bb5e-e7e8389a7d2e
 # ╠═57e45b60-86c9-4a4d-b136-095a81078a5b

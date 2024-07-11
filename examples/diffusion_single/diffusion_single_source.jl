@@ -35,6 +35,43 @@ html"""
 </style>
 """
 
+# ╔═╡ 78267939-6f59-4595-b4c8-ce3d1e9ce6fe
+struct PullbackDistribution_1{T,R} <: ContinuousMultivariateDistribution
+	trimap::T
+	reference::R
+	function PullbackDistribution_1(trimap::_T, reference::_R) where {_T,_R}
+		inDim = inputDim(trimap)
+		@assert outputDim(trimap) == length(reference) "Map output must be same dimension as reference"
+		new{_T,_R}(trimap, reference)
+	end
+end; md"### Creating a pullback distribution"
+
+# ╔═╡ 8f6489ec-ee97-492e-a084-1e1ac451a89c
+begin
+	PullbackDistribution = PullbackDistribution_1
+	Base.length(d::PullbackDistribution) = inputDim(d.trimap)
+	Distributions.sampler(d::PullbackDistribution) = d
+	Base.eltype(d::PullbackDistribution) = Float64
+	function Distributions._rand!(rng::AbstractRNG, d::PullbackDistribution, x::AbstractMatrix{<:Real})
+		n_pts = size(x,2)
+		@assert inputDim(d.trimap) == outputDim(d.trimap) "Only square maps supported for pullback sampling right now"
+		Distributions._rand!(rng, d.reference, x)
+		prefix = Matrix{Float64}(undef, 0, n_pts)
+		x .= Inverse(d.trimap, prefix, x)
+	end
+	function Distributions._logpdf!(r::AbstractArray{<:Real}, d::PullbackDistribution, x::AbstractMatrix{<:Real})
+		n_pts = size(r,2)
+		@assert length(r) == size(x,2) "out and pts must be the same dimension"
+		targ_to_ref = Evaluate(d.trimap, x)
+		out = LogDeterminant(d.trimap, x)
+		if outputDim(d.trimap) == 1 && !isa(d.reference, PullbackDistribution)
+			targ_to_ref = vec(targ_to_ref)
+		end
+		logpdf!(r, d.reference, targ_to_ref)
+		r .+= out
+	end
+end
+
 # ╔═╡ 69410225-83be-4434-87ad-a64b37cfc431
 begin
 	rng = Xoshiro(8230482)
@@ -77,43 +114,6 @@ begin
 		composed_logpdf + map_logdets
 	end
 	md"### Helper functions"
-end
-
-# ╔═╡ 78267939-6f59-4595-b4c8-ce3d1e9ce6fe
-struct PullbackDistribution_1{T,R} <: ContinuousMultivariateDistribution
-	trimap::T
-	reference::R
-	function PullbackDistribution_1(trimap::_T, reference::_R) where {_T,_R}
-		inDim = inputDim(trimap)
-		@assert outputDim(trimap) == length(reference) "Map output must be same dimension as reference"
-		new{_T,_R}(trimap, reference)
-	end
-end; md"### Creating a pullback distribution"
-
-# ╔═╡ 8f6489ec-ee97-492e-a084-1e1ac451a89c
-begin
-	PullbackDistribution = PullbackDistribution_1
-	Base.length(d::PullbackDistribution) = inputDim(d.trimap)
-	Distributions.sampler(d::PullbackDistribution) = d
-	Base.eltype(d::PullbackDistribution) = Float64
-	function Distributions._rand!(rng::AbstractRNG, d::PullbackDistribution, x::AbstractMatrix{<:Real})
-		n_pts = size(x,2)
-		@assert inputDim(d.trimap) == outputDim(d.trimap) "Only square maps supported for pullback sampling right now"
-		Distributions._rand!(rng, d.reference, x)
-		prefix = Matrix{Float64}(undef, 0, n_pts)
-		x .= Inverse(d.trimap, prefix, x)
-	end
-	function Distributions._logpdf!(r::AbstractArray{<:Real}, d::PullbackDistribution, x::AbstractMatrix{<:Real})
-		n_pts = size(r,2)
-		@assert length(r) == size(x,2) "out and pts must be the same dimension"
-		targ_to_ref = Evaluate(d.trimap, x)
-		out = LogDeterminant(d.trimap, x)
-		if outputDim(d.trimap) == 1 && !isa(d.reference, PullbackDistribution)
-			targ_to_ref = vec(targ_to_ref)
-		end
-		logpdf!(r, d.reference, targ_to_ref)
-		r .+= out
-	end
 end
 
 # ╔═╡ 06e468f2-0d57-4528-b567-3ce0e48f7d67
@@ -611,7 +611,7 @@ coarse_err, fine_err, finest_err
 # ╠═3260bc23-9279-4dad-97c8-93bf473e68f0
 # ╠═af0269eb-4c3a-4c97-850f-f675e255cf2d
 # ╠═e7e192b2-fcd5-4e40-a5b9-82cdc9bc441b
-# ╟─1aaf4f48-7dab-4c83-aa32-f617909bba76
+# ╠═1aaf4f48-7dab-4c83-aa32-f617909bba76
 # ╠═fc469761-5230-482f-967a-a7941e551b8b
 # ╠═f5d2b2c0-13eb-4f18-9252-c4e7b472b1f0
 # ╠═2fff920e-f270-4c73-b834-db2ac7265c8e

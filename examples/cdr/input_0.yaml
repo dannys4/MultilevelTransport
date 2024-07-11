@@ -48,7 +48,7 @@ ANONYMOUS:
       usage: inactive
     vel:
       type: scalar
-      value: 0.50
+      value: 0.0
       usage: inactive
   Physics:
     modules: cdr
