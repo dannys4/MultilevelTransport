@@ -111,6 +111,9 @@ begin
 	end
 end; md"### IO Features"
 
+# ╔═╡ 785d5808-51c1-4c97-b454-0e926be228f4
+
+
 # ╔═╡ c2d8356f-e502-4315-b609-8eeb3cbe333f
 begin
 	struct PullbackDistribution_1{T,R} <: ContinuousMultivariateDistribution
@@ -458,10 +461,10 @@ function TrainTransport(maxOrder, train_pts, train_wts; basisType="Legendre", po
 end
 
 # ╔═╡ 7098d1ee-00d2-431d-8c92-eb6c440a63df
-function deserialize_map(dim, serialize_prefix, serialized_files = nothing)
+function deserialize_map(dim, serialize_prefix, file_prefix="", serialized_files = nothing)
 	if isnothing(serialized_files)
-		mset_prefixes = ntuple(j->"mset_$j", dim)
-		prefixes = (mset_prefixes..., "map_opts", "trimap")
+		mset_prefixes = ntuple(j->file_prefix*"mset_$j", dim)
+		prefixes = (mset_prefixes..., file_prefix*"map_opts", file_prefix*"trimap")
 		all_files = readdir(serialize_prefix)
 		serialized_files = find_most_recent_files(prefixes, all_files)
 	end
@@ -512,13 +515,12 @@ end
 CreateMarginalDensityPlot(dim, fine_grid_pullback, marginals_1d_pullback, marginals_2d_pullback, "pullback_marginals")
 
 # ╔═╡ aeded7fe-d896-4804-98a3-cea42733a7c5
-begin
+trimap1_qmc = nothing; if use_serialized
+	trimap1_qmc = deserialize_map(dim, img_prefix*"serial/1/", "qmc_")
+else
 	train_pts_qmc1_first, train_wts_qmc1_prior = GetTrainingPoints(:qmc, 1000)
 	neg_log_likelihood_qmc1 = [observe(obs_interfaces[1], train_pts_qmc1_first[:,j]) for j in axes(train_pts_qmc1_first,2)]
-end
-
-# ╔═╡ cfd571d4-9c20-4b9e-b7b9-31de18bd5bc9
-begin
+	
 	train_log_wts1_qmc_first = -neg_log_likelihood_qmc1/(2*obs_noise_var)
 	train_wts_qmc1_first = exp.(train_log_wts1_qmc_first .- log(sum(exp,train_log_wts1_qmc_first)))
 
@@ -528,16 +530,11 @@ begin
 	train_pts_qmc1 = train_pts_qmc1_first[:,keep_wts_qmc1]
 	
 	level1_prior_mean_qmc = train_pts_qmc1*train_wts_qmc1
-end
-
-# ╔═╡ 429bb850-01e6-4b57-b060-723012fcc8bc
-begin
+	
 	qmc_markersize = 30train_wts_qmc1/maximum(train_wts_qmc1)
 	scattermat(train_pts_qmc1, color=train_wts_qmc1, add_hist=false, markersize = qmc_markersize, lims=(0.,1.))
+	trimap1_qmc, res1_qmc = TrainTransport(maxOrder, train_pts_qmc1, train_wts_qmc1, maxiters=1000, L2_penalty=order->1e-2*(order-1), serialize_prefix=img_prefix*"serial/1/qmc_")
 end
-
-# ╔═╡ 332291ef-da8e-42fa-96ad-67a2824d0e0f
-trimap1_qmc, res1_qmc = TrainTransport(maxOrder, train_pts_qmc1, train_wts_qmc1, maxiters=1000, L2_penalty=order->1e-2*(order-1), serialize_prefix=img_prefix*"serial/1/qmc_")
 
 # ╔═╡ 7ee9e83d-3773-494a-acfc-6d134e524556
 begin
@@ -545,11 +542,17 @@ begin
 	fine_grid_pullback_tt_mesh = [fine_grid_pullback_tt[[idx[j] for j in 1:length(params)]] for idx in CartesianIndices(ntuple(_->1:length(fine_grid_pullback_tt),dim))]
 	fine_grid_pullback_tt_mesh_mat = reduce(hcat, fine_grid_pullback_tt_mesh)
 	pullback_trimap_qmc1 = PullbackDistribution(trimap1_qmc, product_distribution(fill(Uniform(), dim)))
-	pullback_pdf_qmc1 = zeros(size(fine_grid_pullback_tt_mesh_mat,2))
-	Distributions.pdf!(pullback_pdf_qmc1, pullback_trimap_qmc1, fine_grid_pullback_tt_mesh_mat)
-	pullback_pdf_qmc1 = reshape(pullback_pdf_qmc1, ntuple(_->length(fine_grid_pullback_tt), dim))
-	pullback_pdf_qmc1_fname = img_prefix*"pullback_pdf_qmc1_$(now()).jld2"
-	@save pullback_pdf_qmc1_fname pullback_pdf_qmc1
+	pullback_pdf_qmc1 = nothing
+	if use_serialized
+		pullback_pdf_qmc1_fname = find_most_recent_files(["pullback_pdf_qmc1"], readdir(img_prefix), "jld2")
+		@load img_prefix*pullback_pdf_qmc1_fname[] pullback_pdf_qmc1
+	else
+		pullback_pdf_qmc1 = zeros(size(fine_grid_pullback_mesh_mat,2))
+		Distributions.pdf!(pullback_pdf_qmc1, pullback_trimap_qmc1, fine_grid_pullback_mesh_mat)
+		pullback_pdf_qmc1 = reshape(pullback_pdf_qmc1, ntuple(_->length(fine_grid_pullback), dim))
+		pullback_pdf_qmc1_fname = img_prefix*"pullback_pdf_qmc1_$(now()).jld2"
+		@save pullback_pdf_qmc1_fname pullback_pdf_qmc1
+	end
 	marginals_1d_pullback_qmc, marginals_2d_pullback_qmc = get_all_marginal_densities(pullback_pdf_qmc1)
 end
 
@@ -588,8 +591,5 @@ CreateMarginalDensityPlot(dim, fine_grid_pullback_tt, marginals_1d_pullback_qmc,
 # ╠═acdc6f25-ae8a-404c-9705-af6e8adcc875
 # ╠═fcb97fa1-1689-4b59-a494-5f6526dba07e
 # ╠═aeded7fe-d896-4804-98a3-cea42733a7c5
-# ╠═cfd571d4-9c20-4b9e-b7b9-31de18bd5bc9
-# ╠═429bb850-01e6-4b57-b060-723012fcc8bc
-# ╠═332291ef-da8e-42fa-96ad-67a2824d0e0f
 # ╠═7ee9e83d-3773-494a-acfc-6d134e524556
 # ╠═e36480ea-36a7-4156-a664-bb67f92266c1
