@@ -1,0 +1,86 @@
+%YAML 1.1
+---
+ANONYMOUS:
+  verbosity: 0
+  Mesh: 
+    dimension: 2
+    element type: quad
+    xmin: 0.0
+    xmax: 1.0
+    ymin: 0.0
+    ymax: 1.0
+    NX: 32
+    NY: 32
+  Physics: 
+    modules: helmholtz
+    Dirichlet conditions:
+      ureal:
+        left: cos(k*y*sin(theta))
+        right: cos(k*(cos(theta)+y*sin(theta)))
+        top: cos(k*(x*cos(theta)+sin(theta)))
+        bottom: cos(k*(x*cos(theta)))
+      uimag:
+        all boundaries: '0.0'
+    Initial conditions:
+      scalar data: true
+      ureal: 0.0
+      uimag: 0.0
+    # test: 4
+  Functions:
+    source_r_side: '0.0'
+    source_i_side: '0.0'
+    bubble: 1+exp(-((x-t0)*(x-t0)*(x-t0)*(x-t0) + (y-t1)*(y-t1)*(y-t1)*(y-t1))/0.0001)
+    alphaHr: '1.0'
+    c2r_x: '1.0'
+    c2r_y: '1.0'
+    omega2r: 'k*k*bubble'
+    freqExp: '1.0'
+  Discretization:
+    order:
+      ureal: 2
+      uimag: 2
+    quadrature: 4
+  Solver: 
+    use new BCs: true
+    solver: steady-state
+    use direct solver: true
+    use strong DBCs: true
+  Parameters:
+    t0:
+      type: scalar
+      value: 0.3
+      usage: active
+    t1:
+      type: scalar
+      value: 0.3
+      usage: active
+    theta:
+      type: scalar
+      value: 1.0471975511965976 # pi/3
+      usage: inactive
+    k:
+      type: scalar
+      value: 50.0
+      usage: inactive
+  Analysis:
+    analysis type: forward
+  Postprocess:
+    response type: pointwise
+    verification: false
+    write solution: false
+    compute objective: false
+    compute responses: true
+    Objective functions:
+      ureal:
+        type: sensors
+        sensor points file: /root/examples/helmholtz/true_soln_grid.dat
+        save sensor data: true
+        response: 'ureal'
+        weight: 1.0
+      uimag:
+        type: sensors
+        sensor points file: /root/examples/helmholtz/true_soln_grid.dat
+        save sensor data: true
+        response: 'uimag'
+        weight: 1.0
+...

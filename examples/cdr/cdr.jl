@@ -805,8 +805,8 @@ CreateMarginalDensityPlot(dim, fine_grid_pullback_tt, marginals_1d_pullback3, ma
 # ╟─4ed5e1bd-fb9a-40fc-b2b7-2dba4136c1e0
 # ╠═5d8d3bf4-aaef-491c-8575-ca3755d5d020
 # ╠═9944f50f-866e-492d-bf05-c8814c446e6d
-# ╟─65c0455b-75b4-49ee-8eb1-ff1fa5b79b94
-# ╟─03beb814-a82d-4f4b-8857-55d3ef6040d1
+# ╠═65c0455b-75b4-49ee-8eb1-ff1fa5b79b94
+# ╠═03beb814-a82d-4f4b-8857-55d3ef6040d1
 # ╟─f5af1a6b-4da7-43f8-b8db-7dd6b53ee1ef
 # ╟─ecf4e020-e07b-41b2-9ec9-8cc1973c3eef
 # ╟─3dee34b6-7e91-4223-bfad-6125c88212ae
