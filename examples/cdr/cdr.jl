@@ -804,13 +804,13 @@ CreateMarginalDensityPlot(dim, fine_grid_pullback_tt, marginals_1d_pullback3, ma
 # ╠═71b6f868-34b5-11ef-169a-615ede727cae
 # ╟─4ed5e1bd-fb9a-40fc-b2b7-2dba4136c1e0
 # ╠═5d8d3bf4-aaef-491c-8575-ca3755d5d020
-# ╠═9944f50f-866e-492d-bf05-c8814c446e6d
+# ╟─9944f50f-866e-492d-bf05-c8814c446e6d
 # ╠═65c0455b-75b4-49ee-8eb1-ff1fa5b79b94
 # ╠═03beb814-a82d-4f4b-8857-55d3ef6040d1
 # ╟─f5af1a6b-4da7-43f8-b8db-7dd6b53ee1ef
 # ╟─ecf4e020-e07b-41b2-9ec9-8cc1973c3eef
 # ╟─3dee34b6-7e91-4223-bfad-6125c88212ae
-# ╠═f3895e98-e4de-466f-99e4-752ae22fc0db
+# ╟─f3895e98-e4de-466f-99e4-752ae22fc0db
 # ╟─c5bbbf3f-bdda-488a-b4e0-54af17269627
 # ╟─ff194847-1735-43c1-b585-b8fa04e97005
 # ╟─d785a49a-f15e-4639-8322-55647a755572
@@ -824,7 +824,7 @@ CreateMarginalDensityPlot(dim, fine_grid_pullback_tt, marginals_1d_pullback3, ma
 # ╠═d3bcfe30-91e9-4bf1-bf3d-6e817a835ab6
 # ╠═c59883e5-aefd-464c-af01-5742c0210ad1
 # ╟─d3e34559-d0c7-412a-833d-30ee68784088
-# ╟─c3a6cb20-52ab-49bb-85a6-db33fc8d293b
+# ╠═c3a6cb20-52ab-49bb-85a6-db33fc8d293b
 # ╠═0763fb9c-a76a-4076-87a9-3f34a0b3970e
 # ╠═0d966d69-ceb5-4a3a-8914-36c1db16c8d4
 # ╠═f1114ff4-ea58-4af0-a475-ff81833b31a2
