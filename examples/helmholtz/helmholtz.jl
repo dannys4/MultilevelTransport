@@ -739,11 +739,11 @@ scatter(Inverse(trimap3_comp, zeros(0,3000), rand(rng, 2, 3000)), color=(:blue,0
 # ╠═c98a14fc-b7f7-4c8a-8d0c-2873550b77d9
 # ╟─6a4bd4cb-508f-429b-b436-067462511bfe
 # ╟─7caf7674-a1c9-4c23-ae22-c162100c28c0
-# ╠═ae0fac9c-ec70-4cdd-bede-d66f59aa01f6
-# ╠═21595e2c-fa8a-42a0-aefc-d015bbde71c0
-# ╠═5ea11840-054c-40ef-a575-82f93de7acd0
+# ╟─ae0fac9c-ec70-4cdd-bede-d66f59aa01f6
+# ╟─21595e2c-fa8a-42a0-aefc-d015bbde71c0
+# ╟─5ea11840-054c-40ef-a575-82f93de7acd0
 # ╟─5036d10c-cf6f-4ffd-b7fe-636e3f1bbdb2
-# ╟─1f51d7be-c753-4e82-b16f-192640a3e42b
+# ╠═1f51d7be-c753-4e82-b16f-192640a3e42b
 # ╠═80a21c45-8c80-4588-bd3a-e305a41e3efe
 # ╠═4a692257-2328-43d2-9604-cf888e1deabd
 # ╠═a8ba4228-0f81-4edb-86a9-cc84b77057f3

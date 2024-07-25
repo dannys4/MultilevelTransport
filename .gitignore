@@ -2,3 +2,4 @@
 *.mp4
 *.mt
 *.jld2
+.vscode/**
