@@ -1,0 +1,226 @@
+module Utils
+using Distributions, FastGaussQuadrature, MParT, Random, LinearAlgebra, Optimization, OptimizationOptimisers, Dates
+
+using Distributions: _logpdf!, sampler, _rand!
+using Base: length, eltype
+
+# Create pullback distribution
+struct PullbackDistribution{T,R} <: ContinuousMultivariateDistribution
+	trimap::T
+	reference::R
+	function PullbackDistribution(trimap::_T, reference::_R) where {_T,_R}
+		inDim = inputDim(trimap)
+		@assert outputDim(trimap) == length(reference) "Map output must be same dimension as reference"
+		new{_T,_R}(trimap, reference)
+	end
+end
+
+Base.length(d::PullbackDistribution) = inputDim(d.trimap)
+Distributions.sampler(d::PullbackDistribution) = d
+Base.eltype(::PullbackDistribution) = Float64
+
+function Distributions._rand!(rng::AbstractRNG, d::PullbackDistribution, x::AbstractMatrix{<:Real})
+    n_pts = size(x,2)
+    @assert inputDim(d.trimap) == outputDim(d.trimap) "Only square maps supported for pullback sampling right now"
+    Distributions._rand!(rng, d.reference, x)
+    prefix = Matrix{Float64}(undef, 0, n_pts)
+    x .= Inverse(d.trimap, prefix, x)
+end
+
+function Distributions._logpdf!(r::AbstractArray{<:Real}, d::PullbackDistribution, x::AbstractMatrix{<:Real})
+    n_pts = size(r,2)
+    @assert length(r) == size(x,2) "out and pts must be the same dimension"
+    targ_to_ref = Evaluate(d.trimap, x)
+    out = LogDeterminant(d.trimap, x)
+    if outputDim(d.trimap) == 1 && !isa(d.reference, PullbackDistribution)
+        targ_to_ref = vec(targ_to_ref)
+    end
+    logpdf!(r, d.reference, targ_to_ref)
+    r .+= out
+end
+
+
+## Map objectives
+function unif_objective(coeffs, params)
+    # Objective for map with uniform reference
+    trimap, samps, wts, L2_reg = params
+    SetCoeffs(trimap, coeffs)
+    logdet_eval = LogDeterminant(trimap, samps)
+    obj_eval = -logdet_eval'wts
+    obj_eval += 0.5(coeffs'*L2_reg*coeffs)
+end
+
+function unif_objective_grad!(grad, coeffs, params)
+    # Gradient w.r.t. map parameters of objective for map with uniform reference
+    trimap, samps, wts, L2_reg = params
+    wts = length(params) > 2 ? params[3] : nothing
+    SetCoeffs(trimap, coeffs)
+    logdet_grad_eval = LogDeterminantCoeffGrad(trimap, samps)
+    grad .= -logdet_grad_eval*wts
+    grad .+= L2_reg*coeffs
+    nothing
+end
+
+function CreateTensorQuadrature(pts_1d::AbstractVector, wts_1d::AbstractVector, d)
+    N = length(pts_1d)
+    @assert N == length(wts_1d)
+    log_wts_1d = log.(wts_1d)
+    pts = Matrix{Float64}(undef, d, N^d)
+    wts = Vector{Float64}(undef, N^d)
+    for (pt_idx,idx) in enumerate(CartesianIndices(ntuple(_->1:N, d)))
+        log_wt_pt = 0.
+        @simd for dim in 1:d
+            pts[dim,pt_idx] = pts_1d[idx[dim]]
+            log_wt_pt += log_wts_1d[idx[dim]]
+        end
+        wts[pt_idx] = exp(log_wt_pt)
+    end
+    pts, wts
+end
+
+function CreateTensorQuadrature(N_1d::Int, d::Int, quad_fcn_m1_p1 = gausslegendre)
+    pts_1d, wts_1d = quad_fcn_m1_p1(N_1d)
+    @. pts_1d = (pts_1d + 1)/2
+    wts_1d ./= 2
+    CreateTensorQuadrature(pts_1d, wts_1d, d)
+end
+
+function unif_multilevel_objective_KL(coeffs, params)
+    trimap, samps, samp_wts, L2_reg, prev_trimap = params
+    SetCoeffs(trimap, coeffs)
+    eval_trimap = Evaluate(trimap, samps)
+    logdet_trimap = LogDeterminant(trimap, samps)
+    logdet_prev_trimap = LogDeterminant(prev_trimap, eval_trimap)
+    logdet_trimap .+= logdet_prev_trimap
+    integrand = logdet_trimap # alias
+    obj = -(integrand' * samp_wts)
+    obj += 0.5(coeffs' * L2_reg * coeffs)
+    obj
+end
+
+function unif_multilevel_objective_KL_grad!(grad, coeffs, params)
+    trimap, samps, samp_wts, L2_reg, prev_trimap = params
+    SetCoeffs(trimap, coeffs)
+    eval_trimap = Evaluate(trimap, samps)
+    logdet_input_grad_prev_trimap = MParT.LogDeterminantInputGrad(prev_trimap, eval_trimap)
+    logdet_coeff_grad_prev_trimap = CoeffGrad(trimap, samps, logdet_input_grad_prev_trimap)
+    grad_obj_tmp = logdet_coeff_grad_prev_trimap # alias
+    grad_obj_tmp .+= LogDeterminantCoeffGrad(trimap, samps)
+    grad .= grad_obj_tmp*samp_wts
+    grad .*= -1
+    grad .+= L2_reg*coeffs
+    nothing
+end
+begin
+	"""
+		CreatePenalty(penalty, mset)
+	Takes `penalty`: `sum(midx) -> Float64` and applies it to `mset`
+	"""
+	function CreatePenalty(penalty, mset)
+		penalty_vec = zeros(size(mset))
+		for j in 1:size(mset)
+			midx = mset[j]
+			order = sum(midx)
+			penalty_vec[j] = penalty(order)
+		end
+		penalty_vec
+	end
+	"Helper Functor for iteration-based optimization"
+	mutable struct CallbackProgressFunctor_1
+		it::Int
+	end
+	CallbackProgressFunctor=CallbackProgressFunctor_1
+	function (cf::CallbackProgressFunctor)(args...)
+		cf.it += 1
+		@info "Iteration $(cf.it)"
+		false
+	end
+end
+
+function quadratureESSThresh(pts, wts, thresh=1e-3)
+	sp_wts = sortperm(wts, rev=true, by=abs2)
+	wts_sort = wts[sp_wts]
+	ess=[sum(wts_sort[1:j])^2/sum(abs2, wts_sort[1:j]) for j in eachindex(wts)]
+	ess_err = 1 .- (ess / ess[end])
+	keep_idx = findfirst(<(thresh), ess_err)
+	pts[:,sp_wts[1:keep_idx]], wts_sort[1:keep_idx]
+end
+
+function TrainTransport_UniformRef(maxOrder, train_pts, train_wts; basisType="Legendre", posFuncType="SoftPlus", quadMinSub=5, quadPts=16, basisNorm=true, solver=Optimisers.NAdam(0.1), maxiters=1000, L2_penalty=Returns(0.), serialize_prefix=nothing, nugget=0.)
+	dim = size(train_pts,1)
+	msets = [MParT.CreateNonzeroDiagTotalOrder(d, maxOrder) for d in 1:dim]
+	map_opts = MapOptions(isCompact=true, quadType="AdaptiveClenshawCurtis"; basisType, posFuncType, quadMinSub, quadPts, basisNorm, nugget)
+	if isa(serialize_prefix, String)
+		for (j, mset_j) in enumerate(msets)
+			Serialize(mset_j, serialize_prefix*"mset_$(j)_$(now()).mt")
+		end
+		Serialize(map_opts, serialize_prefix*"map_opts_$(now()).mt")
+	end
+	comps = [CreateComponent(Fix(mset, true), map_opts) for mset in msets]
+	trimap = TriangularMap(comps)
+	L2_reg = Diagonal(reduce(vcat, CreatePenalty(L2_penalty, mset) for mset in msets))
+	optim_params = (trimap, train_pts, train_wts, L2_reg)
+	fcn = OptimizationFunction(unif_objective, grad=unif_objective_grad!)
+	prob = OptimizationProblem(fcn, zeros(numCoeffs(trimap)), optim_params)
+	callback = CallbackProgressFunctor(0)
+	res = solve(prob, solver; maxiters, callback)
+	SetCoeffs(trimap, res.u)
+	if isa(serialize_prefix, String)
+		MParT.Serialize(trimap[], serialize_prefix*"trimap_$(now()).mt")
+	end
+	trimap, res
+end
+
+function TrainTransport_UniformPullbackRef(maxOrder, train_pts, train_wts, prev_map; basisType="Legendre", posFuncType="SoftPlus", quadMinSub=5, quadPts=16, basisNorm=true, solver=Optimisers.NAdam(0.1), maxiters=1000, L2_penalty=Returns(0.), serialize_prefix=nothing, nugget=0.)
+	dim = size(train_pts,1)
+	msets = [MParT.CreateNonzeroDiagTotalOrder(j, maxOrder) for j in 1:dim]
+	map_opts = MapOptions(isCompact=true, quadType="AdaptiveClenshawCurtis"; basisType, posFuncType, quadMinSub, quadPts, basisNorm, nugget)
+	if isa(serialize_prefix, String)
+		for (j, mset_j) in enumerate(msets)
+			Serialize(mset_j, serialize_prefix*"mset_$(j)_$(now()).mt")
+		end
+		Serialize(map_opts, serialize_prefix*"map_opts_$(now()).mt")
+	end
+	comps = [CreateComponent(Fix(mset, true), map_opts) for mset in msets]
+	trimap = TriangularMap(comps)
+	diag_penalty = Diagonal(reduce(vcat, map(mset->CreatePenalty(L2_penalty, mset), msets)))
+	optim_params = (trimap, train_pts, train_wts, diag_penalty, prev_map)
+	fcn = OptimizationFunction(unif_multilevel_objective_KL, grad=unif_multilevel_objective_KL_grad!)
+	u0 = numCoeffs(prev_map) == numCoeffs(trimap) ? CoeffMap(prev_map) : zeros(numCoeffs(trimap))
+	prob = OptimizationProblem(fcn, u0, optim_params)
+	callback = CallbackProgressFunctor(0)
+	res = solve(prob, solver; maxiters, callback)
+	SetCoeffs(trimap, res.u)
+	if isa(serialize_prefix, String)
+		MParT.Serialize(trimap[], serialize_prefix*"trimap_$(now()).mt")
+	end
+	trimap, res
+end
+
+function find_most_recent_files(prefixes, strings, suffix="mt")
+    # Initialize a dictionary to map each prefix to a tuple of (DateTime, full_string)
+    # Starting with the earliest possible DateTime for comparison
+    most_recent = fill((DateTime(1,1,1),""), length(prefixes))
+    datetime_format = "yyyy-mm-ddTHH:MM:SS.sss"
+
+    for string in strings, (j,prefix) in enumerate(prefixes)
+        # Skip any strings that don't start with prefix
+        startswith(string, prefix) || continue
+        
+        # Extract the date-time part of the string, knowing it ends 3 characters from the end
+        datetime_str = string[length(prefix)+2:end-(length(suffix)+1)]  # Adjusted to skip prefix and underscore
+        
+        length(datetime_str) != length(datetime_format) && continue
+        
+        # Parse the extracted string into a DateTime object
+        datetime_obj = DateTime(datetime_str, datetime_format)
+
+        # Check if this file is more recent than the current most recent for this prefix
+        datetime_obj > most_recent[j][1] && (most_recent[j] = (datetime_obj, string))
+    end
+
+    # Extract the full strings from the tuples in the dictionary values
+    map(x->x[2], most_recent)
+end
+
+end
