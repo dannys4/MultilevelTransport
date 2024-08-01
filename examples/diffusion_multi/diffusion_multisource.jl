@@ -256,8 +256,8 @@ end
 
 # ╔═╡ 62637eb1-41d3-4daa-8a6c-078301a0ee78
 begin
-	total_order_1 = 3
-	trimap1_adapt,_ = Utils.TrainTransport_UniformPullbackRef(total_order_1, pts1_adapt, wts1_adapt, trimap0_adapt, maxiters=100, L2_penalty=order->1e-2*(order-1)^2)
+	total_order_1 = 6
+	trimap1_adapt,_ = Utils.TrainTransport_UniformPullbackRef(total_order_1, pts1_adapt, wts1_adapt, trimap0_adapt, maxiters=100, L2_penalty=order->1e-1*(order-1)^2)
 end
 
 # ╔═╡ cdaac40f-8f56-4e98-a4ff-17c415a51e57
@@ -287,7 +287,7 @@ end
 
 # ╔═╡ 04d34442-ceab-47d0-9db5-729268d6514f
 begin
-	tol2 = 1e-6
+	tol2 = 1e-5
 	density_floor2 = max(density_floor1, 1e-3*minimum(values(eval_dict1)))
 	function integral_fcn2(x)
 		prefix = zeros(0,1)
@@ -344,8 +344,8 @@ end
 
 # ╔═╡ f0c59ffb-4aac-4fa4-bb0f-b15215a57cc0
 begin
-	total_order_2 = 3
-	trimap2_adapt,_ = Utils.TrainTransport_UniformPullbackRef(total_order_2, pts2_adapt, wts2_adapt, trimap1_comp_adapt, maxiters=100, L2_penalty=order->1e-3*(order-1)^2)
+	total_order_2 = 2
+	trimap2_adapt,_ = Utils.TrainTransport_UniformPullbackRef(total_order_2, pts2_adapt, wts2_adapt, trimap1_comp_adapt, maxiters=100, L2_penalty=order->1e-1*(order-1)^2)
 end;
 
 # ╔═╡ 4e525af4-dd6d-4425-94ca-9c675bee9620
@@ -387,7 +387,7 @@ begin
 		exp(log_likelihood - log_pullback[])
 	end
 	mset3 = MultiIndexing.CreateTotalOrder(dim, 1)
-	asg3 = AdaptiveSparseGrid(mset3, (leja01_nested,leja01_nested), tol=tol3, neg_tol=-tol3/2)
+	asg3 = AdaptiveSparseGrid(mset3, (leja01_nested,leja01_nested), tol=tol3, neg_tol=-tol3/2, max_fcn_evals=50)
 	result3, eval_dict3, final_pts3_ref, final_wts3_ref = adaptiveIntegrate!(asg3, integral_fcn3, verbose=true)
 	@info "" length(eval_dict3)
 end
@@ -413,7 +413,7 @@ begin
 	wts3_adapt = [eval_dict3[final_pts3_ref[:,j]]*final_wts3_ref[j] for j in eachindex(final_wts3_ref)]
 	wts3_adapt /= sum(wts3_adapt)
 	pts3_adapt = Inverse(trimap2_comp_adapt, zeros(0,length(wts3_adapt)), final_pts3_ref)
-	# pts3_adapt, wts3_adapt = Utils.quadratureESSThresh(pts3_adapt, wts3_adapt)
+	pts3_adapt, wts3_adapt = Utils.quadratureESSThresh(pts3_adapt, wts3_adapt, eps())
 	@info "We keep $(length(wts3_adapt)) quadrature points"
 end
 
@@ -434,7 +434,8 @@ trimap3_adapt, res3_adapt = Utils.TrainTransport_UniformPullbackRef(5, pts3_adap
 begin
 	trimap3_comp_adapt = ComposedMap([trimap3_adapt, trimap2_adapt, trimap1_adapt, trimap0_adapt])
 	pullback_trimap3_adapt = Utils.PullbackDistribution(trimap3_comp_adapt, ref_distribution)
-end; md"Create $\overline{S}_3 = \overline{S}_2\circ S_3$"
+	md"Create $\overline{S}_3 = \overline{S}_2\circ S_3$"
+end
 
 # ╔═╡ abf62fed-9bcc-4d72-8cbc-0fba90009a95
 begin
@@ -458,7 +459,16 @@ end
 approx_sample = Inverse(trimap3_adapt, zeros(0,5000), rand(rng, 2, 5000)); approx_mean = mean(approx_sample, dims=2)
 
 # ╔═╡ 22290f32-f679-4dce-ae73-0cf79e2c3f5a
-sqrt(sum(abs2, pts3_adapt*wts3_adapt .- ref_mean)/sum(abs2, ref_mean))
+begin
+	rel_err=(x,y)->sqrt(sum(abs2, x-y)/sum(abs2, y))
+	adapt_quad_mean = pts3_adapt*wts3_adapt
+	adapt_mc_mean = approx_mean[:]
+	ref_var = ((pts_quad_mean .- ref_mean).^2)*wts_quad_mean
+	adapt_quad_var = ((pts3_adapt .- adapt_quad_mean).^2)*wts3_adapt
+	adapt_mc_var = mean((approx_sample .- adapt_mc_mean).^2, dims=2)[:]
+	@info "" rel_err(adapt_quad_mean, ref_mean) rel_err(adapt_mc_mean, ref_mean)
+	@info "" ref_var adapt_quad_var adapt_mc_var rel_err(adapt_quad_var, ref_var) rel_err(adapt_mc_var, ref_var)
+end
 
 # ╔═╡ 14c18e8c-859e-4247-bdcb-9db24b38b031
 scatter(approx_sample, axis=(;aspect=1.), color=(:red,0.15))
@@ -467,287 +477,6 @@ scatter(approx_sample, axis=(;aspect=1.), color=(:red,0.15))
 md"""## Results
 We now see very good posterior estimation, and we have only used $(length(eval_dict0)) + $(length(eval_dict1)) + $(length(eval_dict2)) + $(length(eval_dict3)) = $(length(eval_dict0)+length(eval_dict1)+length(eval_dict2)+length(eval_dict3)) PDE evaluations
 """
-
-# ╔═╡ 1bdeff2e-e4d1-4a4a-86ea-e3e49f48889f
-# ╠═╡ disabled = true
-#=╠═╡
-begin
-	N_samps = 8^2
-	Random.seed!(rng, 29482048)
-	reference_dist = product_distribution([Uniform(),Uniform()])
-	
-	sample_method = :quad
-
-	# Setup training points and weights
-	train_pts1_first, train_wts1_prior,_ = GetTrainingPoints(sample_method, N_samps)
-	
-	# Ensure we have as many samples as we originally proposed (could change from quadrature method)
-	N_samps = length(train_wts1_prior)
-
-	# Observe each of the mesh sizes
-	neg_log_likelihood1 = [observe(obs_interfaces[1], pt) for pt in train_pts1_first]
-end
-  ╠═╡ =#
-
-# ╔═╡ 83c0fedc-d49c-4fb7-89be-85546c6c221b
-#=╠═╡
-begin # Only train on wts that contribute more than x% of total mass
-	train_log_wts1_first = -neg_log_likelihood1/(2*obs_noise_var) + log.(train_wts1_prior)
-	train_wts1_first = exp.(train_log_wts1_first .- log(sum(exp,train_log_wts1_first)))
-	
-	wt_thresh = 1e-4
-	keep_wts1 = train_wts1_first .> wt_thresh
-	train_wts1 = train_wts1_first[keep_wts1]
-	train_pts1 = train_pts1_first[keep_wts1]
-	
-	relerr = m->sqrt(sum(abs2, m - ref_mean)/sum(abs2, ref_mean))
-	train_pts1_mat = reduce(hcat, train_pts1)
-	level1_prior_mean = train_pts1_mat*train_wts1
-	@info "Training mean err: " relerr(level1_prior_mean)
-end
-  ╠═╡ =#
-
-# ╔═╡ eb317fb3-0a97-4f3e-b28b-f6a4bb6ff02d
-function CreatePenalty(penalty, mset)
-	penalty_vec = zeros(size(mset))
-	for j in 1:size(mset)
-		midx = mset[j]
-		order = sum(midx)
-		penalty_vec[j] = penalty(order)
-	end
-	penalty_vec
-end
-
-# ╔═╡ 1c3ca69c-f294-40d2-bfda-92f9c2ed1d8e
-#=╠═╡
-begin
-	fig_quad1 = scatter(train_pts1_mat, color=train_wts1[:], markersize=30train_wts1[:]/maximum(train_wts1), axis=(;title="Likelihood evaluations", aspect=1., limits=(0.,1.,0.,1.)))
-	save(img_prefix*"quadrature1_$(now()).pdf", fig_quad1)
-	fig_quad1
-end
-  ╠═╡ =#
-
-# ╔═╡ c38a3fc0-ee71-4df4-977b-e7013f24568f
-#=╠═╡
-train_wts1
-  ╠═╡ =#
-
-# ╔═╡ 4ee0dc61-f204-43fe-8b27-0861f75e6ccb
-function TrainTransport(maxOrder, train_pts, train_wts; basisType="Legendre", posFuncType="SoftPlus", quadMinSub=4, quadPts=8, basisNorm=true, solver=Optimisers.NAdam(0.1), maxiters=1000, L2_penalty=Returns(0.))
-	dim = size(train_pts,1)
-	msets = [MParT.CreateNonzeroDiagTotalOrder(d, maxOrder) for d in 1:dim]
-	map_opts = MapOptions(isCompact=true, quadType="AdaptiveClenshawCurtis"; basisType, posFuncType, quadMinSub, quadPts, basisNorm)
-	comps = [CreateComponent(Fix(mset, true), map_opts) for mset in msets]
-	trimap = TriangularMap(comps)
-	L2_reg = Diagonal(reduce(vcat, CreatePenalty(L2_penalty, mset) for mset in msets))
-	optim_params = (trimap, train_pts, train_wts, L2_reg)
-	fcn = OptimizationFunction(unif_objective, grad=unif_objective_grad!)
-	prob = OptimizationProblem(fcn, zeros(numCoeffs(trimap)), optim_params)
-	res = solve(prob, solver; maxiters)
-	SetCoeffs(trimap, res.u)
-	trimap, res
-end
-
-# ╔═╡ 2eb21402-fb9a-452f-974a-07770d70ff2a
-#=╠═╡
-begin
-	maxOrder = 6
-	trimap1, res1 = TrainTransport(maxOrder, train_pts1_mat, train_wts1[:], maxiters=1000, L2_penalty=order->1e-2*(order>1))
-end
-  ╠═╡ =#
-
-# ╔═╡ 79d7fb8b-16ed-415c-8810-f0faa4722eca
-#=╠═╡
-begin
-	fig_contour1 = Figure(size=(800,400))
-	ax_contour_pullback1 = Axis(fig_contour1[1,1], title= L"Pullback density $S^\sharp_1\eta$")
-	ax_contour_true1 = Axis(fig_contour1[1,2], title=L"True density $\pi_1(\theta_x,\theta_y)$")
-	pullback_trimap1 = PullbackDistribution(trimap1, product_distribution([Uniform(), Uniform()]))
-	pullback_pdf1 = zeros(size(fine_grid_mesh_mat,2))
-	Distributions.pdf!(pullback_pdf1, pullback_trimap1, fine_grid_mesh_mat)
-	pullback_pdf1 = reshape(pullback_pdf1, length(fine_grid),:)
-	contourf!(ax_contour_pullback1, fine_grid, fine_grid, pullback_pdf1)
-	contourf!(ax_contour_true1, fine_grid, fine_grid, fine_grid_dens[1])
-	save(img_prefix*"pullback1_$(now()).pdf", fig_contour1)
-	fig_contour1
-end
-  ╠═╡ =#
-
-# ╔═╡ c424575b-c810-4fe4-bc37-e6f302e4162a
-#=╠═╡
-begin
-	pullback1_mean_pts = Inverse(trimap1, zeros(0,N_pts_mean_ref), pts_quad_mean)
-	level1_mean = pullback1_mean_pts*wts_quad_mean
-	@info "Level 1" relerr(level1_mean)
-end
-  ╠═╡ =#
-
-# ╔═╡ 54b74776-2d38-4676-9124-7554247e9c3d
-#=╠═╡
-begin
-	N_samps2 = 5^2
-	
-	# Setup training points and weights
-	train_pts2_prior, train_wts2_prior,_ = GetTrainingPoints(sample_method, N_samps2)
-	N_samps2 = length(train_wts2_prior)
-	train_pts2_first_mat = Inverse(trimap1, zeros(0,N_samps2), reduce(hcat, train_pts2_prior))
-	
-	# Observe each of the mesh sizes
-	neg_log_likelihood2 = [observe(obs_interfaces[2], train_pts2_first_mat[:,j]) - observe(obs_interfaces[1], train_pts2_first_mat[:,j]) for j in 1:N_samps2]
-	
-	train_log_wts2_first = -neg_log_likelihood2/(2*obs_noise_var) + log.(train_wts2_prior[:])
-	train_wts2_first = exp.(train_log_wts2_first .- log(sum(exp,train_log_wts2_first)))
-end
-  ╠═╡ =#
-
-# ╔═╡ f2dd2408-499d-402b-b52b-ba9bc42551fe
-#=╠═╡
-scatter(train_pts2_first_mat, color=train_wts2_first, markersize=50sqrt.(train_wts2_first/maximum(train_wts2_first)), axis=(;limits=(0.,1.,0.,1.)))
-  ╠═╡ =#
-
-# ╔═╡ 3c41e6be-6e30-4260-bf3f-d3ae01d19f32
-#=╠═╡
-relerr(train_pts2_first_mat*train_wts2_first)
-  ╠═╡ =#
-
-# ╔═╡ 4d98c3f0-25e9-4137-a463-8583abc867df
-begin
-	function unif_multilevel_objective_KL(coeffs, params)
-		trimap, samps, samp_wts, L2_reg, prev_trimap = params
-		SetCoeffs(trimap, coeffs)
-		eval_trimap = Evaluate(trimap, samps)
-		logdet_trimap = LogDeterminant(trimap, samps)
-		logdet_prev_trimap = LogDeterminant(prev_trimap, eval_trimap)
-		logdet_trimap .+= logdet_prev_trimap
-		integrand = logdet_trimap # alias
-		obj = -(integrand' * samp_wts)
-	    obj += 0.5(coeffs' * L2_reg * coeffs)
-		obj
-	end
-
-	function unif_multilevel_objective_KL_grad!(grad, coeffs, params)
-		trimap, samps, samp_wts, L2_reg, prev_trimap = params
-		SetCoeffs(trimap, coeffs)
-		eval_trimap = Evaluate(trimap, samps)
-		logdet_input_grad_prev_trimap = MParT.LogDeterminantInputGrad(prev_trimap, eval_trimap)
-		logdet_coeff_grad_prev_trimap = CoeffGrad(trimap, samps, logdet_input_grad_prev_trimap)
-		grad_obj_tmp = logdet_coeff_grad_prev_trimap # alias
-		grad_obj_tmp .+= LogDeterminantCoeffGrad(trimap, samps)
-		grad .= grad_obj_tmp*samp_wts
-		grad .*= -1
-		grad .+= L2_reg*coeffs
-		nothing
-	end
-end
-
-# ╔═╡ 26481574-8dfb-450e-8276-c15e76914a00
-function TrainTransport_ML(maxOrder, train_pts, train_wts, prev_map; basisType="Legendre", posFuncType="SoftPlus", quadMinSub=4, quadPts=8, basisNorm=true, solver=Optimisers.NAdam(0.1), maxiters=1000, L2_penalty=Returns(0.))
-	dim = size(train_pts,1)
-	msets = [MParT.CreateNonzeroDiagTotalOrder(j, maxOrder) for j in 1:dim]
-	map_opts = MapOptions(isCompact=true, quadType="AdaptiveClenshawCurtis"; basisType, posFuncType, quadMinSub, quadPts, basisNorm)
-	comps = [CreateComponent(Fix(mset, true), map_opts) for mset in msets]
-	trimap = TriangularMap(comps)
-	diag_penalty = Diagonal(reduce(vcat, map(mset->CreatePenalty(L2_penalty, mset), msets)))
-	optim_params = (trimap, train_pts, train_wts, diag_penalty, prev_map)
-	fcn = OptimizationFunction(unif_multilevel_objective_KL, grad=unif_multilevel_objective_KL_grad!)
-	u0 = numCoeffs(prev_map) == numCoeffs(trimap) ? CoeffMap(prev_map) : zeros(numCoeffs(trimap))
-	prob = OptimizationProblem(fcn, u0, optim_params)
-	res = solve(prob, solver; maxiters)
-	SetCoeffs(trimap, res.u)
-	trimap, res
-end
-
-# ╔═╡ 33a49f48-5bc5-45e3-a133-1a541cfea5a7
-#=╠═╡
-trimap2, res2 = TrainTransport_ML(3, train_pts2_first_mat, train_wts2_first, trimap1, L2_penalty=order->1e2*(exp(order-1)-1))
-  ╠═╡ =#
-
-# ╔═╡ cf7194d6-9d37-4670-b391-96fbc49f2c9b
-#=╠═╡
-begin
-	fig_contour2 = Figure(size=(800,400))
-	ax_contour_pullback2 = Axis(fig_contour2[1,1], title= L"Pullback density $S^\sharp_2S^\sharp_1\eta$")
-	ax_contour_true2 = Axis(fig_contour2[1,2], title=L"True density $\pi_2(\theta_x,\theta_y)$")
-	pullback_trimap2 = PullbackDistribution(trimap2, pullback_trimap1)
-	fine_grid2 = 0:0.01:1.
-	fine_grid2_mesh_mat = reduce(hcat, [f1,f2] for f1 in fine_grid2, f2 in fine_grid2)
-	pullback_pdf2 = zeros(size(fine_grid_mesh_mat,2))
-	Distributions.pdf!(pullback_pdf2, pullback_trimap2, fine_grid_mesh_mat)
-	pullback_pdf2 = reshape(pullback_pdf2, length(fine_grid),:)
-	contourf!(ax_contour_pullback2, fine_grid, fine_grid, pullback_pdf2, levels=15)
-	contourf!(ax_contour_true2, fine_grid, fine_grid, exp.(-fine_grid_obs[2]/(obs_noise_var*2)), levels=15)
-	save(img_prefix*"pullback2_$(now()).pdf", fig_contour2)
-	fig_contour2
-end
-  ╠═╡ =#
-
-# ╔═╡ c7329e90-32f5-4ffb-a850-a1fa65c54c0a
-#=╠═╡
-begin
-	pullback2_mean_pts = Inverse(trimap2, zeros(0,N_pts_mean_ref), pullback1_mean_pts)
-	level2_mean = pullback2_mean_pts*wts_quad_mean
-	@info "Level 2" relerr(level2_mean)
-end
-  ╠═╡ =#
-
-# ╔═╡ 1bd00d22-73c7-4e89-b870-cd12af6a9de1
-#=╠═╡
-trimap2_comp = ComposedMap([trimap1, trimap2])
-  ╠═╡ =#
-
-# ╔═╡ b5c3a2ba-134c-4698-a6b8-ad0f836c4138
-#=╠═╡
-begin
-	N_samps3 = 3^2
-	
-	# Setup training points and weights
-	train_pts3_prior, train_wts3_prior,_ = GetTrainingPoints(sample_method, N_samps3)
-	N_samps3 = length(train_wts3_prior)
-	train_pts3_first_mat = Inverse(trimap2_comp, zeros(0,N_samps3), reduce(hcat, train_pts3_prior))
-	
-	# Observe each of the mesh sizes
-	neg_log_likelihood3 = [observe(obs_interfaces[3], train_pts3_first_mat[:,j]) - observe(obs_interfaces[2], train_pts3_first_mat[:,j]) for j in 1:N_samps3]
-	
-	train_log_wts3_first = -neg_log_likelihood3/(2*obs_noise_var) + log.(train_wts3_prior[:])
-	train_wts3_first = exp.(train_log_wts3_first .- log(sum(exp,train_log_wts3_first)))
-end
-  ╠═╡ =#
-
-# ╔═╡ ae6ec5e7-5699-4cb7-8205-c1800e3a98b6
-#=╠═╡
-trimap3, res3 = TrainTransport_ML(2, train_pts3_first_mat, train_wts3_first, trimap2_comp, L2_penalty=order->5e3*(order-1))
-  ╠═╡ =#
-
-# ╔═╡ 2c7979fe-1da3-4af7-968a-4de6ab5e942e
-#=╠═╡
-begin
-	fig_contour3 = Figure(size=(800,400))
-	ax_contour_pullback3 = Axis(fig_contour3[1,1], title= L"Pullback density $S^\sharp_3S^\sharp_2S^\sharp_1\eta$")
-	ax_contour_true3 = Axis(fig_contour3[1,2], title=L"True density $\pi_3(\theta_x,\theta_y)$")
-	pullback_trimap3 = PullbackDistribution(trimap3, pullback_trimap2)
-	pullback_pdf3 = zeros(size(fine_grid_mesh_mat,2))
-	Distributions.pdf!(pullback_pdf3, pullback_trimap3, fine_grid_mesh_mat)
-	pullback_pdf3 = reshape(pullback_pdf3, length(fine_grid),:)
-	contourf!(ax_contour_pullback3, fine_grid, fine_grid, pullback_pdf3)
-	contourf!(ax_contour_true3, fine_grid, fine_grid, exp.(-fine_grid_obs[3]/(obs_noise_var*2)))
-	save(img_prefix*"pullback3_$(now()).pdf", fig_contour3)
-	fig_contour3
-end
-  ╠═╡ =#
-
-# ╔═╡ 279bec4f-f208-4917-a3a0-93acb484a9ab
-#=╠═╡
-begin
-	pullback3_mean_pts = Inverse(trimap3, zeros(0,N_pts_mean_ref), pullback2_mean_pts)
-	level3_mean = pullback3_mean_pts*wts_quad_mean
-	@info "Level 3" relerr(level3_mean)
-end
-  ╠═╡ =#
-
-# ╔═╡ bab9c3f4-9cb7-4b82-b467-4ce46ce7c172
-#=╠═╡
-res3.objective
-  ╠═╡ =#
 
 # ╔═╡ Cell order:
 # ╠═22fb1cb2-332b-11ef-017d-e75635663ecc
@@ -794,26 +523,3 @@ res3.objective
 # ╠═22290f32-f679-4dce-ae73-0cf79e2c3f5a
 # ╠═14c18e8c-859e-4247-bdcb-9db24b38b031
 # ╟─3e976b48-491c-4554-96e2-35cf13197c5b
-# ╠═1bdeff2e-e4d1-4a4a-86ea-e3e49f48889f
-# ╠═83c0fedc-d49c-4fb7-89be-85546c6c221b
-# ╠═eb317fb3-0a97-4f3e-b28b-f6a4bb6ff02d
-# ╟─1c3ca69c-f294-40d2-bfda-92f9c2ed1d8e
-# ╠═c38a3fc0-ee71-4df4-977b-e7013f24568f
-# ╠═4ee0dc61-f204-43fe-8b27-0861f75e6ccb
-# ╠═2eb21402-fb9a-452f-974a-07770d70ff2a
-# ╠═79d7fb8b-16ed-415c-8810-f0faa4722eca
-# ╠═c424575b-c810-4fe4-bc37-e6f302e4162a
-# ╠═54b74776-2d38-4676-9124-7554247e9c3d
-# ╠═f2dd2408-499d-402b-b52b-ba9bc42551fe
-# ╠═3c41e6be-6e30-4260-bf3f-d3ae01d19f32
-# ╠═4d98c3f0-25e9-4137-a463-8583abc867df
-# ╠═26481574-8dfb-450e-8276-c15e76914a00
-# ╠═33a49f48-5bc5-45e3-a133-1a541cfea5a7
-# ╠═cf7194d6-9d37-4670-b391-96fbc49f2c9b
-# ╠═c7329e90-32f5-4ffb-a850-a1fa65c54c0a
-# ╠═1bd00d22-73c7-4e89-b870-cd12af6a9de1
-# ╠═b5c3a2ba-134c-4698-a6b8-ad0f836c4138
-# ╠═ae6ec5e7-5699-4cb7-8205-c1800e3a98b6
-# ╠═2c7979fe-1da3-4af7-968a-4de6ab5e942e
-# ╟─279bec4f-f208-4917-a3a0-93acb484a9ab
-# ╠═bab9c3f4-9cb7-4b82-b467-4ce46ce7c172
