@@ -1,5 +1,5 @@
 module Utils
-using Distributions, FastGaussQuadrature, MParT, Random, LinearAlgebra, Optimization, OptimizationOptimisers, Dates
+using Distributions, FastGaussQuadrature, MParT, Random, LinearAlgebra, Optimization, OptimizationOptimisers, Dates, CairoMakie
 
 using Distributions: _logpdf!, sampler, _rand!
 using Base: length, eltype
@@ -221,6 +221,122 @@ function find_most_recent_files(prefixes, strings, suffix="mt")
 
     # Extract the full strings from the tuples in the dictionary values
     map(x->x[2], most_recent)
+end
+
+function read_file_to_matrix(filename::String)
+    # Open the file for reading
+    open(filename, "r") do io
+        # Initialize an empty array to hold the data
+        data = Float64[]
+        
+        # Number of columns, will be determined from the first data row
+        ncols = 0
+        
+        # Read the rest of the file line by line
+        for line in eachline(io)
+            # Split the line
+            row_str = split(line)
+            
+            # Convert string array to Float64 array and append to data
+            row_float = parse.(Float64, row_str)
+            
+            # Determine the number of columns from the first row
+            if ncols == 0
+                ncols = length(row_float)
+            end
+            
+            append!(data, row_float)
+        end
+        
+        # Reshape the data into a matrix
+        nrows = length(data) ÷ ncols
+        matrix = reshape(data, ncols, nrows)'
+        
+        return matrix
+    end
+end
+"""
+    scattermat(dataset;markersize=2,color=:red, gridlayout=nothing, row_offset=0, col_offset=0, kwargs...)
+Scatterplot matrix of dataset, where each row is a variable and each column is a sample.
+"""
+function scattermat(dataset;markersize=2,color=:red,bins=50,gridlayout=nothing, row_offset=0, col_offset=0, add_hist=true, lims = nothing, title= nothing, opacity = nothing, kwargs...)
+    n = size(dataset, 1)
+    fig = nothing
+    gg = gridlayout
+    if isnothing(gg)
+        fig = Figure()
+        gg = fig[1,1] = GridLayout()
+    end
+    margin = 1.1*abs(-(extrema(abs.(dataset))...))
+	if isnothing(lims)
+		lims = collect(extrema(dataset))
+		lims[1] = (lims[1] > 0 ? 0.9 : 1.1)*lims[1]
+		lims[2] = (lims[2] < 0 ? 0.9 : 1.1)*lims[2]
+	end
+    for i in 1:n
+        for j in 1:i
+			i == j && !add_hist && continue
+            ax = Axis(gg[i+row_offset-Int(!add_hist),j+col_offset])
+            ax.aspect=1.
+            if i == j
+                hist!(ax, dataset[i,:]; color, bins, kwargs...)
+                xlims!(ax, lims[1], lims[2])
+            else
+				col = isnothing(opacity) ? color : (color, opacity)
+                scatter!(ax, dataset[j,:], dataset[i,:], color=col; markersize, kwargs...)
+                xlims!(ax, lims[1], lims[2])
+                ylims!(ax, lims[1], lims[2])
+            end
+            hidedecorations!(ax)
+        end
+    end
+    colgap!(gg, 5)
+    rowgap!(gg, 5)
+	if !isnothing(title)
+		Label(gg[0,:], title, fontsize=20)
+	end
+    isnothing(fig) ? gridlayout : fig
+end
+function get_all_marginal_densities(observations)
+    d = ndims(observations)
+    dims = 1:d
+    N = size(observations,1)
+    @assert all(size(observations) .== N)
+    marginals_1d = Matrix{Float64}(undef, N, d)
+    marginals_2d = Array{Float64,3}(undef, N, N, d*(d-1)÷2)
+    marginalize_over = fill(true,d)
+    for j in 1:d
+        marginalize_over[j] = false
+        marginals_1d[:,j] .= mean(observations, dims=dims[marginalize_over])[:]
+        for i = 1:j-1
+            marginalize_over[i] = false
+            idx = ((j-1)*(j-2))÷2 + i
+            marginals_2d[:,:,idx] = reshape(mean(observations, dims=dims[marginalize_over]),N,N)
+            marginalize_over[i] = true
+        end
+        marginalize_over[j] = true
+    end
+    marginals_1d, marginals_2d
+end
+
+function CreateMarginalDensityPlot(dim, grid_1d, marginals_1d, marginals_2d, name, img_prefix; contour_levels=10, title=nothing, hidedecorations=false)
+    fig_models = Figure(size=(600,600))
+    for j in 1:dim
+        ax_1d_j = Axis(fig_models[j,j], xlabel=L"\theta_%$j")
+        lines!(ax_1d_j, grid_1d, marginals_1d[:,j])
+        hidedecorations && hidedecorations!(ax_1d_j)
+        for i in 1:j-1
+            ax_2d_ij = Axis(fig_models[j,i], xlabel=L"\theta_%$i", ylabel=L"\theta_%$j", limits=(0, 1, 0, 1))
+            contour_idx = ((j-1)*(j-2))÷2 + i
+            contourf!(ax_2d_ij, grid_1d, grid_1d, marginals_2d[:,:,contour_idx]; levels=contour_levels)
+            hidedecorations && hidedecorations!(ax_2d_ij)
+        end
+    end
+    if !isnothing(title)
+        Label(fig_models[0,:], title, fontsize=20)
+    end
+    save(joinpath(img_prefix,"$(name)_$(now()).pdf"), fig_models)
+    fig_models
 end
 
 end
