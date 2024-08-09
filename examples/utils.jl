@@ -1,5 +1,5 @@
 module Utils
-using Distributions, FastGaussQuadrature, MParT, Random, LinearAlgebra, Optimization, OptimizationOptimisers, Dates, CairoMakie
+using Distributions, FastGaussQuadrature, MParT, Random, LinearAlgebra, Optimization, OptimizationOptimisers, Dates, CairoMakie, JLD2
 
 using Distributions: _logpdf!, sampler, _rand!
 using Base: length, eltype
@@ -132,7 +132,7 @@ begin
 	CallbackProgressFunctor=CallbackProgressFunctor_1
 	function (cf::CallbackProgressFunctor)(args...)
 		cf.it += 1
-		@info "Iteration $(cf.it)"
+		@info "Iteration $(cf.it), loss $(args[2])"
 		false
 	end
 end
@@ -144,6 +144,56 @@ function quadratureESSThresh(pts, wts, thresh=1e-3)
 	ess_err = 1 .- (ess / ess[end])
 	keep_idx = findfirst(<(thresh), ess_err)
 	pts[:,sp_wts[1:keep_idx]], wts_sort[1:keep_idx]
+end
+
+function Serialize(mset::MultiIndexSet, fname::String)
+    mset_mat = reduce(vcat, vec(mset[j])' for j in 1:size(mset))
+    @save fname mset_mat
+end
+function Deserialize_MultiIndexSet(fname::String)
+    @load fname mset_mat
+    MultiIndexSet(mset_mat)
+end
+function Serialize(map_opts::MParT.__MapOptions, fname::String)
+    opts_str = String(string(map_opts))
+    @save fname opts_str
+end
+function ParseOpt(key,s)
+    ls = lowercase(s)
+    key == "isCompact" && return ls == "1"
+    for T in (Int, Bool, Float64)
+        try; return parse(T, ls); catch; end;
+    end
+    s == "inf" && return Inf
+    s == "-inf" && return -Inf
+    String(s)
+end
+function Deserialize_MapOptions(fname::String)
+    @load fname opts_str
+    function createOpt(x)
+        r = split(x, " = ")
+        Symbol(r[1])=>ParseOpt(r[1],r[2])
+    end
+    each_opt = map(createOpt, split(strip(opts_str), "\n"))
+    MapOptions(;each_opt...)
+end
+
+function deserialize_map(dim, serialize_prefix; serialized_files = nothing, prefix = "")
+	if isnothing(serialized_files)
+		mset_prefixes = ntuple(j->prefix*"mset_$j", dim)
+		prefixes = (mset_prefixes..., prefix*"map_opts", prefix*"trimap")
+		all_files = readdir(serialize_prefix)
+		serialized_files = find_most_recent_files(prefixes, all_files)
+	end
+	mset_files = serialized_files[1:end-2]
+	map_opts_file = serialized_files[end-1]
+	trimap_file = serialized_files[end]
+	msets = map(fname->Fix(Deserialize_MultiIndexSet(serialize_prefix*fname),true), mset_files)
+	map_opts = Deserialize_MapOptions(serialize_prefix*map_opts_file)
+	inDim, outDim, coeffs = DeserializeMap(serialize_prefix*trimap_file)
+	trimap = TriangularMap(map(mset->CreateComponent(mset, map_opts), msets))
+	SetCoeffs(trimap, coeffs)
+	trimap
 end
 
 function TrainTransport_UniformRef(maxOrder, train_pts, train_wts; basisType="Legendre", posFuncType="SoftPlus", quadMinSub=5, quadPts=16, basisNorm=true, solver=Optimisers.NAdam(0.1), maxiters=1000, L2_penalty=Returns(0.), serialize_prefix=nothing, nugget=0.)
@@ -171,10 +221,10 @@ function TrainTransport_UniformRef(maxOrder, train_pts, train_wts; basisType="Le
 	trimap, res
 end
 
-function TrainTransport_UniformPullbackRef(maxOrder, train_pts, train_wts, prev_map; basisType="Legendre", posFuncType="SoftPlus", quadMinSub=5, quadPts=16, basisNorm=true, solver=Optimisers.NAdam(0.1), maxiters=1000, L2_penalty=Returns(0.), serialize_prefix=nothing, nugget=0.)
+function TrainTransport_UniformPullbackRef(maxOrder, train_pts, train_wts, prev_map; basisType="Legendre", posFuncType="SoftPlus", quadMinSub=0, quadMaxSub=3, quadPts=5, quadAbsTol=1e-8, quadRelTol=1e-8, basisNorm=true, solver=Optimisers.NAdam(0.1), maxiters=1000, L2_penalty=Returns(0.), serialize_prefix=nothing, nugget=0.)
 	dim = size(train_pts,1)
 	msets = [MParT.CreateNonzeroDiagTotalOrder(j, maxOrder) for j in 1:dim]
-	map_opts = MapOptions(isCompact=true, quadType="AdaptiveClenshawCurtis"; basisType, posFuncType, quadMinSub, quadPts, basisNorm, nugget)
+	map_opts = MapOptions(isCompact=true, quadType="AdaptiveClenshawCurtis"; basisType, posFuncType, quadMinSub, quadMaxSub, quadPts, basisNorm, nugget, quadAbsTol, quadRelTol)
 	if isa(serialize_prefix, String)
 		for (j, mset_j) in enumerate(msets)
 			Serialize(mset_j, serialize_prefix*"mset_$(j)_$(now()).mt")
