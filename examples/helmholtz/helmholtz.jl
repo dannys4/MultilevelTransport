@@ -378,7 +378,10 @@ begin
 	else
 		grid_1d = 0:0.05:1.0
 		grid_2d = reduce(hcat, [g1,g2] for g1 in grid_1d, g2 in grid_1d)
-		obs_grid = [observe(obs_interface, grid_2d[:,j]) for j in axes(grid_2d,2)]
+		obs_grid = Vector{Float64}(undef, size(grid_2d,2))
+		@progress for j in eachindex(obs_grid)
+			obs_grid[j] = observe(obs_interface, grid_2d[:,j])
+		end
 		@save observation_grid_fname grid_1d grid_2d obs_grid
 	end
 end
@@ -525,7 +528,7 @@ end
 begin
 	trimap1 = res1 = nothing
 	serialize_prefix = img_prefix*"serial/1/"
-	if !use_serialized
+	if use_serialized
 		trimap1 = deserialize_map(dim, serialize_prefix)
 	else
 		maxOrder1 = 15
@@ -622,7 +625,7 @@ begin
 	maxOrder2 = 10
 	trimap2 = res2 = nothing
 	serialize_prefix2 = img_prefix*"serial/2/"
-	if !use_serialized
+	if use_serialized
 		trimap2 = deserialize_map(dim, serialize_prefix2)
 	else
 		trimap2, res2 = TrainTransport_ML(maxOrder2, train_pts2, train_wts2, trimap1, maxiters=500, L2_penalty=order->1e-2*(order-1), serialize_prefix=serialize_prefix2, solver=Optimisers.NAdam(0.01), quadPts=16, nugget=1e-3)
@@ -695,7 +698,7 @@ begin
 	maxOrder3 = 10
 	trimap3 = res3 = nothing
 	serialize_prefix3 = img_prefix*"serial/3/"
-	if !use_serialized
+	if use_serialized
 		trimap3 = deserialize_map(dim, serialize_prefix3)
 	else
 		trimap3, res3 = TrainTransport_ML(maxOrder3, train_pts3, train_wts3, trimap2_comp, maxiters=500, L2_penalty=order->1e-2*(order-1), serialize_prefix=serialize_prefix3, solver=Optimisers.NAdam(0.01), quadPts=16)
@@ -731,7 +734,113 @@ begin
 end
 
 # ╔═╡ 2fb6c2be-3b53-4e98-afb4-c3f9317dde7e
-scatter(Inverse(trimap3_comp, zeros(0,3000), rand(rng, 2, 3000)), color=(:blue,0.25), markersize=18, axis=(;limits=(0.,1.,0.,1.), aspect=1., title=L"$ $Pullback samples"))
+begin
+	eval_pullback3 = nothing
+	eval_pullback3_fname = img_prefix*"serial/3/pullback_samps.jld2"
+	if use_serialized
+		@load eval_pullback3_fname eval_pullback3
+	else
+		eval_pullback3 = Inverse(trimap3_comp, zeros(0,3000), rand(rng, 2, 3000))
+		@save eval_pullback3_fname eval_pullback3
+	end
+	fig_pullback3,_,_ = scatter(eval_pullback3, color=(:blue,0.25), markersize=18, axis=(;limits=(0.,1.,0.,1.), aspect=1., title=L"$ $Pullback samples"))
+	save(img_prefix*"pullback_samps3_$(now()).pdf", fig_pullback3)
+	fig_pullback3
+end
+
+# ╔═╡ 129fb4ff-a3c7-400c-bafb-3efe05ba41f6
+begin
+	N_samps4 = 13^2
+	Random.seed!(rng,28402)
+	# Setup training points and weights
+	train_pts4_prior, train_wts4_prior = GetTrainingPoints(:quad, N_samps4, dim; rng)
+	N_samps4 = length(train_wts4_prior)
+	train_pts4_first = Inverse(trimap3_comp, zeros(0,N_samps4), train_pts4_prior)
+	
+	obs_samps4 = nothing
+	obs_samps4_fname = img_prefix*"serial/4/obs_samps.jld2"
+	if use_serialized
+		@load obs_samps4_fname obs_samps4
+	else
+		obs_samps4 = Vector{Float64}(undef, N_samps4)
+		@progress for j in axes(train_pts4_first,2)
+			obs_samps4[j] = observe(obs_interface, train_pts4_first[:,j])
+		end
+		@save obs_samps4_fname obs_samps4
+	end
+	pullback_train_pts4 = Vector{Float64}(undef, N_samps4)
+	Distributions.logpdf!(pullback_train_pts4, pullback_trimap3, train_pts4_first)
+	train_log_wts4_first = -obs_samps4/obs_vars[4] - pullback_train_pts4 .+ log.(train_wts4_prior)
+	train_wts4_first = exp.(train_log_wts4_first .- log(sum(exp, train_log_wts4_first)))
+	keep_wts4 = train_wts4_first .> 1e-5
+	train_wts4 = train_wts4_first[keep_wts4]
+	train_pts4 = train_pts4_first[:,keep_wts4]
+end
+
+# ╔═╡ 690222fb-b324-4f56-8e85-899cd9831fa2
+begin
+	fig_quadrule4 = Figure()
+	ax_quadrule4 = Axis(fig_quadrule4[1,1], aspect=1., title=L"$ $Fourth quadrature rule", titlesize=18, limits=(0.,1.,0.,1.))
+	markersize_quadrule4 = 20sqrt.(train_wts4/maximum(train_wts4))
+	scatter!(train_pts4, markersize=markersize_quadrule4, color=train_wts4)
+	save(img_prefix*"quadrule4_$(now()).pdf", fig_quadrule4)
+	fig_quadrule4
+end
+
+# ╔═╡ 4ff0deb8-8896-46ee-b2da-5c164ec23c5e
+begin
+	maxOrder4 = 6
+	trimap4 = res4 = nothing
+	serialize_prefix4 = img_prefix*"serial/4/"
+	if use_serialized
+		trimap4 = deserialize_map(dim, serialize_prefix3)
+	else
+		trimap4, res4 = TrainTransport_ML(maxOrder4, train_pts4, train_wts4, trimap3_comp, maxiters=100, L2_penalty=order->1e-2*(order-1), serialize_prefix=serialize_prefix4, solver=Optimisers.NAdam(0.1), quadPts=16)
+	end
+	trimap4_comp = ComposedMap([trimap4, trimap3, trimap2, trimap1])
+end
+
+# ╔═╡ c8dd008b-399c-4b8c-bc56-895d7e675b12
+begin
+	fig_contour4 = Figure(size=(1200,400))
+	ax_contour_pullback4 = Axis(fig_contour4[1,1], title= L"Pullback density $S^\sharp_4S^\sharp_3S^\sharp_2S^\sharp_1\eta$")
+	ax_contour_true4 = Axis(fig_contour4[1,2], title=L"True density $\pi_4(\theta_x,\theta_y)$")
+	ax_ratio4 = Axis(fig_contour4[1,3], title=L"Ratio $\pi_4(\theta_x,\theta_y)/S^\sharp_4S^\sharp_3S^\sharp_2S^\sharp_1\eta$")
+	pullback_trimap4 = PullbackDistribution(trimap4_comp, reference_dist)
+	pullback_pdf4 = zeros(size(grid_2d,2))
+	Distributions.pdf!(pullback_pdf4, pullback_trimap4, grid_2d)
+	pullback_pdf4 = reshape(pullback_pdf4, length(grid_1d),:)[2:end-1,2:end-1]
+	# pullback_pdf4[:,end] .= 1.	
+	# pullback_pdf4[1,1] = 1.
+	# pullback_pdf4[end,:] .= 0.
+	# pullback_pdf4[:,end] .= 0.
+	# pullback_pdf4[:,1] .= 0.
+	# grid_1d_4 = grid_1d[2:end-1]
+	LL4 = reshape(likelihood_evals[4], length(grid_1d),:)[2:end-1,2:end-1]
+	heatmap!(ax_contour_pullback4, grid_1d_3, grid_1d_3, pullback_pdf4)
+	heatmap!(ax_contour_true4, grid_1d_3, grid_1d_3, LL4)
+	heatmap!(ax_ratio4, grid_1d_3, grid_1d_3, log.(LL4./pullback_pdf4))
+	save(img_prefix*"pullback4_$(now()).pdf", fig_contour4)
+	fig_contour4
+end
+
+# ╔═╡ fcbd65d3-047d-4716-a511-df4de22302e6
+begin
+	eval_pullback4 = nothing
+	eval_pullback4_fname = img_prefix*"serial/4/pullback_samps.jld2"
+	if use_serialized
+		@load eval_pullback4_fname eval_pullback4
+	else
+		eval_pullback4 = Inverse(trimap4_comp, zeros(0,3000), rand(rng, 2, 3000))
+		@save eval_pullback4_fname eval_pullback4
+	end
+	fig_pullback4,_,_ = scatter(eval_pullback4, color=(:blue,0.25), markersize=18, axis=(;limits=(0.,1.,0.,1.), aspect=1., title=L"$ $Pullback samples, level 4"))
+	save(img_prefix*"pullback_samps4_$(now()).pdf", fig_pullback3)
+	fig_pullback4
+end
+
+# ╔═╡ 2765454f-8b90-4f94-941a-b118e5852a9d
+mean(eval_pullback4,dims=2)
 
 # ╔═╡ Cell order:
 # ╠═87b364a6-42e5-11ef-2c20-0908d93340b4
@@ -765,3 +874,9 @@ scatter(Inverse(trimap3_comp, zeros(0,3000), rand(rng, 2, 3000)), color=(:blue,0
 # ╠═8a010bbf-deed-4a50-be77-14483e6e9e8c
 # ╠═899caaf0-c082-4020-8b08-7f919d3f6482
 # ╠═2fb6c2be-3b53-4e98-afb4-c3f9317dde7e
+# ╠═129fb4ff-a3c7-400c-bafb-3efe05ba41f6
+# ╠═690222fb-b324-4f56-8e85-899cd9831fa2
+# ╠═4ff0deb8-8896-46ee-b2da-5c164ec23c5e
+# ╠═c8dd008b-399c-4b8c-bc56-895d7e675b12
+# ╠═fcbd65d3-047d-4716-a511-df4de22302e6
+# ╠═2765454f-8b90-4f94-941a-b118e5852a9d
