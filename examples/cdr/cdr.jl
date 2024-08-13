@@ -145,19 +145,32 @@ end
 
 # ╔═╡ d0921384-1ee5-4f0c-9c2e-387a1f5a1292
 begin
-	temper_beta=0.2
-	tol0 = 1e-8
-	N_quad0, N_qmc0 = 100, 150
+	temper_beta=0.5
+	N_qmc0 = 150
 	pts0_qmc = qmc_points(rng, dim, N_qmc0)
 	function integral_fcn0(x)
 		exp(-temper_beta*observe(obs_interfaces[1], collect(x))/(2obs_noise_var))
 	end
-	mset0 = MultiIndexing.CreateTotalOrder(dim, 1)
-	asg0 = AdaptiveSparseGrid(mset0, leja01_nested, tol=tol0, max_fcn_evals=N_quad0)
-	result0, eval_dict0, final_pts0_adapt, final_wts0_adapt = adaptiveIntegrate!(asg0, integral_fcn0, verbose=true)
-	for j in axes(pts0_qmc,2)
+	eval_dict0 = Dict{Vector{Float64},Float64}()
+	@progress for j in axes(pts0_qmc,2)
 		eval_dict0[pts0_qmc[:,j]] = integral_fcn0(pts0_qmc[:,j])
 	end
+	qmc_est0 = mean(values(eval_dict0))
+end
+
+# ╔═╡ 89f11f95-7004-4d95-9ba3-9508dc5cf5d8
+begin
+	tol0 = 1e-8
+	N_quad0 = 100
+	function integral_fcn0_adapt(x)
+		eval_x = integral_fcn0(x)
+		eval_dict0[x] = eval_x
+		(eval_x - qmc_est0)^2
+	end
+	mset0 = MultiIndexing.CreateTotalOrder(dim, 1)
+	asg0 = AdaptiveSparseGrid(mset0, leja01_nested, tol=tol0, max_fcn_evals=N_quad0)
+	result0, eval_dict0_adapt, final_pts0_adapt, final_wts0_adapt = adaptiveIntegrate!(asg0, integral_fcn0_adapt, verbose=true)
+
 	final_pts0 = hcat(final_pts0_adapt, pts0_qmc)
 	final_wts0 = vcat(N_quad0*final_wts0_adapt, ones(N_qmc0))
 	@info "" length(eval_dict0)
@@ -183,13 +196,12 @@ end
 
 # ╔═╡ 2999ce0e-8cf6-481e-8f6d-f26900d6633e
 begin
-	total_order_0 = 3
-	trimap0 = nothing
+	total_order_0 = 4
 	serialize_prefix_0 = joinpath(serial_prefix, "0/")
-	if use_serialized
+	if !use_serialized
 		trimap0 = Utils.deserialize_map(dim, serialize_prefix_0)
 	else
-		trimap0,_ = Utils.TrainTransport_UniformRef(total_order_0, pts0_adapt, wts0_adapt, maxiters=500, solver=Utils.AdaGrad(), L2_penalty=order->1e-3*(order-1)^2, serialize_prefix=serialize_prefix_0)
+		trimap0,_ = Utils.TrainTransport_UniformRef(total_order_0, pts0_adapt, wts0_adapt, maxiters=100, solver=Utils.AdaGrad(), L2_penalty=order->1e-3*(order-1)^2, serialize_prefix=serialize_prefix_0)
 	end
 end
 
@@ -199,7 +211,7 @@ pullback_trimap0 = Utils.PullbackDistribution(trimap0, ref_distribution);
 # ╔═╡ f4b7667d-cf74-4e47-9765-37b367d9e0ce
 begin
 	pullback_logpdf0 = nothing
-	if use_serialized
+	if !use_serialized
 		pullback_logpdf0_fname = Utils.find_most_recent_files(["pullback_logpdf0"], readdir(img_prefix), "jld2")
 		@load joinpath(img_prefix,pullback_logpdf0_fname[]) pullback_logpdf0
 	else
@@ -223,8 +235,9 @@ end
 
 # ╔═╡ 329be179-8f0f-4598-acfc-a9f8b73a762d
 begin
-	tol1 = 1e-3
-	N_quad1, N_total1 = 150, 250
+	N_qmc1 = 100
+	pts1_qmc = qmc_points(rng, dim, N_qmc1)
+	eval_dict1 = Dict{Vector{Float64},Float64}()
 	function integral_fcn1(x)
 		prefix = zeros(0,1)
 		x_mat = collect(reshape(x, :, 1))
@@ -237,17 +250,28 @@ begin
 		Distributions.logpdf!(log_pullback, pullback_trimap0, pullback_x)
 		exp(log_likelihood - log_pullback[])
 	end
-	mset1 = MultiIndexing.CreateTotalOrder(dim, 1)
-	asg1 = AdaptiveSparseGrid(mset1, leja01_nested, tol=tol1, max_fcn_evals=N_quad1)
-	result1, eval_dict1, final_pts1_ref_adapt, final_wts1_ref_adapt = adaptiveIntegrate!(asg1, integral_fcn1, verbose=true)
-	N_qmc1 = N_total1-length(eval_dict1)
-	pts1_qmc = qmc_points(rng, dim, N_qmc1)
-	for j in axes(pts1_qmc,2)
+	@progress for j in axes(pts1_qmc,2)
 		eval_dict1[pts1_qmc[:,j]] = integral_fcn1(pts1_qmc[:,j])
 	end
+	qmc_est1 = mean(values(eval_dict1))
+end
+
+# ╔═╡ c95d65ea-fc66-48f1-919f-9c673299929f
+begin
+	tol1 = 1e-3
+	N_quad1 = 150
+	function integral_fcn1_adapt(x)
+		eval_x = integral_fcn1(x)
+		eval_dict1[x] = eval_x
+		(eval_x - qmc_est1)^2
+	end
+	mset1 = MultiIndexing.CreateTotalOrder(dim, 1)
+	asg1 = AdaptiveSparseGrid(mset1, leja01_nested, tol=tol1, max_fcn_evals=N_quad1)
+	result1, eval_dict1_adapt, final_pts1_ref_adapt, final_wts1_ref_adapt = adaptiveIntegrate!(asg1, integral_fcn1_adapt, verbose=true)	
+	
 	final_pts1_ref = hcat(final_pts1_ref_adapt, pts1_qmc)
 	final_wts1_ref = vcat(N_quad1*final_wts1_ref_adapt, ones(N_qmc1))
-	@info "" length(eval_dict1)-N_qmc1 N_qmc1
+	@info "" length(eval_dict1)
 end
 
 # ╔═╡ 8160d884-5b93-4f24-9061-77b6f7ec0900
@@ -273,7 +297,7 @@ end
 
 # ╔═╡ 7a04be13-7077-4d99-a0c8-3eb18ebe338a
 begin
-	total_order_1 = 4
+	total_order_1 = 3
 	serialize_prefix_1 = joinpath(img_prefix, "serial/1/")
 	if !use_serialized
 		trimap1 = Utils.deserialize_map(dim, serialize_prefix_1)
@@ -313,8 +337,9 @@ density_plot_2
 
 # ╔═╡ d493b869-0eaf-4976-a53e-7b6b3cd6fb0c
 begin
-	tol2 = 1e-3
-	N_quad2, N_total2 = 150, 250
+	tol2 = 1e-4
+	N_quad2, N_qmc2 = 150, 100
+	pts2_qmc = qmc_points(rng, dim, N_qmc2)
 	function integral_fcn2(x)
 		prefix = zeros(0,1)
 		x_mat = collect(reshape(x, :, 1))
@@ -327,14 +352,22 @@ begin
 		Distributions.logpdf!(log_pullback, pullback_trimap1, pullback_x)
 		exp(log_likelihood - log_pullback[])
 	end
-	mset2 = MultiIndexing.CreateTotalOrder(dim, 1)
-	asg2 = AdaptiveSparseGrid(mset2, leja01_nested, tol=tol2, max_fcn_evals=N_quad2)
-	result2, eval_dict2, final_pts2_ref_quad, final_wts2_ref_quad = adaptiveIntegrate!(asg2, integral_fcn2, verbose=true)
-	N_qmc2 = 100 #N_total2-length(eval_dict2)
-	pts2_qmc = qmc_points(rng, dim, N_qmc2)
-	for j in axes(pts2_qmc,2)
+	eval_dict2 = Dict{Vector{Float64},Float64}()
+	@progress for j in axes(pts2_qmc,2)
 		eval_dict2[pts2_qmc[:,j]] = integral_fcn2(pts2_qmc[:,j])
 	end
+	
+	qmc_est = mean(values(eval_dict2))
+	
+	function adapt_quad_integral_fcn2(x)
+		eval_x = integral_fcn2(x)
+		eval_dict2[x] = eval_x
+		(eval_x-qmc_est)^2
+	end
+	mset2 = MultiIndexing.CreateTotalOrder(dim, 1)
+	asg2 = AdaptiveSparseGrid(mset2, leja01_nested, tol=tol2, max_fcn_evals=N_quad2)
+	result2, eval_dict_adapt2, final_pts2_ref_quad, final_wts2_ref_quad = adaptiveIntegrate!(asg2, adapt_quad_integral_fcn2, verbose=true)
+
 	final_pts2_ref = hcat(final_pts2_ref_quad, pts2_qmc)
 	final_wts2_ref = vcat(length(final_wts2_ref_quad)*final_wts2_ref_quad, ones(N_qmc2))
 	@info "" length(eval_dict2)
@@ -345,7 +378,7 @@ begin
 	wts2_adapt = [eval_dict2[final_pts2_ref[:,j]]*final_wts2_ref[j] for j in eachindex(final_wts2_ref)]
 	wts2_adapt /= sum(wts2_adapt)
 	pts2_adapt = Inverse(trimap1_comp, zeros(0,size(final_pts2_ref,2)), final_pts2_ref)
-	keep_wts2 = (wts2_adapt .!= 0.) .& (abs.(wts2_adapt) .< 0.1)
+	keep_wts2 = (wts2_adapt .!= 0.) #.& (abs.(wts2_adapt) .< 0.15)
 	wts2_adapt = wts2_adapt[keep_wts2]
 	pts2_adapt = pts2_adapt[:, keep_wts2]
 	# pts2_adapt, wts2_adapt = Utils.quadratureESSThresh(pts2_adapt, wts2_adapt, eps())
@@ -380,12 +413,12 @@ end
 
 # ╔═╡ 8c84c3df-4bad-4eb9-9222-fabf01de847c
 begin
-	# total_order_2 = 3
+	total_order_2 = 2
 	serialize_prefix_2 = joinpath(img_prefix, "serial/2/")
 	if !use_serialized
 		trimap2 = Utils.deserialize_map(dim, serialize_prefix_2)
 	else
-		trimap2,_ = Utils.TrainTransport_UniformPullbackRef(total_order_2, pts2_adapt, wts2_adapt, trimap1_comp, maxiters=100, solver=Utils.AdaGrad(), L2_penalty=order->1e-3*(order-1)^2, serialize_prefix=serialize_prefix_2)
+		trimap2,_ = Utils.TrainTransport_UniformPullbackRef(total_order_2, pts2_adapt, wts2_adapt, trimap1_comp, maxiters=50, solver=Utils.AdaGrad(), L2_penalty=order->1e-1*(order-1)^2, serialize_prefix=serialize_prefix_2)
 	end
 end
 
@@ -420,7 +453,7 @@ density_plot_3
 
 # ╔═╡ 0f389681-3005-4a76-b6fa-d6020edd6944
 begin
-	tol3 = 1e-2
+	# tol3 = 1e-2
 	function integral_fcn3(x)
 		prefix = zeros(0,1)
 		x_mat = collect(reshape(x, :, 1))
@@ -509,7 +542,7 @@ begin
 end
 
 # ╔═╡ d2ebb451-c086-42cb-9672-33ba93d50018
-pullback_samps = Inverse(trimap2_comp, zeros(0, N_pullback_samps), ref_pullback_samps)
+# pullback_samps = Inverse(trimap2_comp, zeros(0, N_pullback_samps), ref_pullback_samps)
 
 # ╔═╡ 732b6e9c-55d6-47d5-ae62-80a081c365f5
 Utils.scattermat(pullback_samps, lims=(-0.05,1.05), color=(:red,0.2))
@@ -530,6 +563,7 @@ Utils.scattermat(pullback_samps, lims=(-0.05,1.05), color=(:red,0.2))
 # ╠═5d795265-8b3a-4996-b7c0-ef907901b2c4
 # ╠═efb3c6b1-e055-4ed7-8d8f-66fc934be845
 # ╠═d0921384-1ee5-4f0c-9c2e-387a1f5a1292
+# ╠═89f11f95-7004-4d95-9ba3-9508dc5cf5d8
 # ╠═98ba7d89-4512-40a6-9982-c0626b233714
 # ╟─0e89d55c-ca6d-4ec5-b254-8975c3ccaf2e
 # ╠═2999ce0e-8cf6-481e-8f6d-f26900d6633e
@@ -538,6 +572,7 @@ Utils.scattermat(pullback_samps, lims=(-0.05,1.05), color=(:red,0.2))
 # ╟─f052f450-53f3-4a01-8f8a-9f178b0b9592
 # ╠═0bedc3f8-7dce-4fe5-a029-82b29854f5e3
 # ╠═329be179-8f0f-4598-acfc-a9f8b73a762d
+# ╠═c95d65ea-fc66-48f1-919f-9c673299929f
 # ╠═8160d884-5b93-4f24-9061-77b6f7ec0900
 # ╟─03a14e1a-78ca-4fa0-a20c-4047465b054f
 # ╠═7a04be13-7077-4d99-a0c8-3eb18ebe338a
