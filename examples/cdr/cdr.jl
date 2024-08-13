@@ -14,12 +14,8 @@ end
 # ╔═╡ 5d8d3bf4-aaef-491c-8575-ca3755d5d020
 using MrHyDE, MParT, Distributions, CairoMakie, Statistics, Random, Dates, LinearAlgebra, PlutoUI, JLD2, SparseQuadrature, ProgressLogging; import MultiIndexing
 
-# ╔═╡ 699edad9-ae79-4510-98d6-c6155ce266aa
-using QuasiMonteCarlo
-
 # ╔═╡ 3dee34b6-7e91-4223-bfad-6125c88212ae
 begin
-	use_serialized = false
 	img_prefix = "/root/figs/cdr/"
 	serial_prefix = joinpath(img_prefix,"serial/")
 	include("../utils.jl")
@@ -70,12 +66,13 @@ begin
 	obs_interfaces = [ObservationInterface(path, params) for path in observation_setup_paths]
 	obs_noise_var = 0.4^2
 	dim = length(params)
+	use_serialized = false
 	md"### Initialize variables and MrHyDE models"
 end
 
 # ╔═╡ 57e45b60-86c9-4a4d-b136-095a81078a5b
 begin
-	N_fine_grid_1d = 6
+	N_fine_grid_1d = 7
 	fine_grid = range(0, 1, length=N_fine_grid_1d)
 	cartesian_idxs_fine_grid = CartesianIndices(ntuple(_->1:length(fine_grid),dim))
 	fine_grid_mesh = [fine_grid[[idx[j] for j in 1:dim]] for idx in cartesian_idxs_fine_grid]
@@ -119,17 +116,6 @@ begin
 	density_plot_3 = Utils.CreateMarginalDensityPlot(dim, fine_grid, marginals_1d_evals_3, marginals_2d_evals_3, "density_evals_3", img_prefix, title=L"True likelihood $\pi_2$", hidedecorations=true)
 end
 
-# ╔═╡ 5d795265-8b3a-4996-b7c0-ef907901b2c4
-function qmc_points(rng, dim, N_pts; scramble_method=OwenScramble, sample_method=SobolSample)
-	base = QuasiMonteCarlo.nextprime(dim)
-	pad = ceil(Int, log(base, N_pts))
-	scr = scramble_method(;base, pad, rng)
-	N_samps = base^pad
-	qmc_sample = QuasiMonteCarlo.sample(N_samps, dim, sample_method())
-	qmc_sample = randomize(qmc_sample, scr)
-	qmc_sample[:,1:N_pts]
-end
-
 # ╔═╡ efb3c6b1-e055-4ed7-8d8f-66fc934be845
 begin
 	rng = Xoshiro(8230482)
@@ -146,8 +132,8 @@ end
 # ╔═╡ d0921384-1ee5-4f0c-9c2e-387a1f5a1292
 begin
 	temper_beta=0.5
-	N_qmc0 = 150
-	pts0_qmc = qmc_points(rng, dim, N_qmc0)
+	N_qmc0 = 50
+	pts0_qmc = Utils.qmc_points(rng, dim, N_qmc0)
 	function integral_fcn0(x)
 		exp(-temper_beta*observe(obs_interfaces[1], collect(x))/(2obs_noise_var))
 	end
@@ -161,7 +147,7 @@ end
 # ╔═╡ 89f11f95-7004-4d95-9ba3-9508dc5cf5d8
 begin
 	tol0 = 1e-5
-	N_quad0 = 10000
+	N_quad0 = 1000
 	function integral_fcn0_adapt(x)
 		eval_x = integral_fcn0(x)
 		eval_dict0[x] = eval_x
@@ -173,7 +159,7 @@ begin
 
 	final_pts0 = hcat(final_pts0_adapt, pts0_qmc)
 	final_wts0 = vcat(length(final_wts0_adapt)*final_wts0_adapt, ones(N_qmc0))
-	@info "" length(eval_dict0)
+	@info "Total evaluations, step 0: $(length(eval_dict0))"
 end
 
 # ╔═╡ 98ba7d89-4512-40a6-9982-c0626b233714
@@ -236,7 +222,7 @@ end
 # ╔═╡ 329be179-8f0f-4598-acfc-a9f8b73a762d
 begin
 	N_qmc1 = 50
-	pts1_qmc = qmc_points(rng, dim, N_qmc1)
+	pts1_qmc = Utils.qmc_points(rng, dim, N_qmc1)
 	eval_dict1 = Dict{Vector{Float64},Float64}()
 	function integral_fcn1(x)
 		prefix = zeros(0,1)
@@ -271,10 +257,8 @@ begin
 	
 	final_pts1_ref = hcat(final_pts1_ref_adapt, pts1_qmc)
 	final_wts1_ref = vcat(length(final_wts1_ref_adapt)*final_wts1_ref_adapt, ones(N_qmc1))
-	# final_pts1_ref = final_pts1_ref_adapt
-	# final_wts1_ref = final_wts1_ref_adapt
-	# eval_dict1 = eval_dict1_adapt
-	@info "" length(eval_dict1)
+
+	@info "Total evaluations: $(length(eval_dict1))"
 end
 
 # ╔═╡ 8160d884-5b93-4f24-9061-77b6f7ec0900
@@ -340,9 +324,8 @@ density_plot_2
 
 # ╔═╡ d493b869-0eaf-4976-a53e-7b6b3cd6fb0c
 begin
-	tol2 = 1e-5
-	N_quad2, N_qmc2 = 10000, 50
-	pts2_qmc = qmc_points(rng, dim, N_qmc2)
+	N_qmc2 = 50
+	pts2_qmc = Utils.qmc_points(rng, dim, N_qmc2)
 	function integral_fcn2(x)
 		prefix = zeros(0,1)
 		x_mat = collect(reshape(x, :, 1))
@@ -361,7 +344,12 @@ begin
 	end
 	
 	qmc_est2 = mean(values(eval_dict2))
-	
+end
+
+# ╔═╡ f565a067-0439-4159-9440-ce11f91d692c
+begin
+	tol2 = 1e-5
+	N_quad2 = 1000
 	function adapt_quad_integral_fcn2(x)
 		eval_x = integral_fcn2(x)
 		eval_dict2[x] = eval_x
@@ -373,46 +361,17 @@ begin
 
 	final_pts2_ref = hcat(final_pts2_ref_quad, pts2_qmc)
 	final_wts2_ref = vcat(length(final_wts2_ref_quad)*final_wts2_ref_quad, ones(N_qmc2))
-	@info "" length(eval_dict2)
+	@info "Level 2: $(length(eval_dict2)) evaluations"
 end
-
-# ╔═╡ 78381852-5420-4db5-a5d0-fc2b9379cdb8
-# ╠═╡ disabled = true
-#=╠═╡
-begin
-	tol2 = 1e-2
-	N_quad2 = 1000
-	function integral_fcn2(x)
-		prefix = zeros(0,1)
-		x_mat = collect(reshape(x, :, 1))
-		pullback_x = Inverse(trimap1_comp, prefix, x_mat)
-		log_likelihood = -observe(obs_interfaces[3], pullback_x[:])/(2obs_noise_var)
-		if exp(log_likelihood) < density_floor
-			return 0.
-		end
-		log_pullback = [0.]
-		Distributions.logpdf!(log_pullback, pullback_trimap1, pullback_x)
-		exp(log_likelihood - log_pullback[])
-	end
-	mset2 = MultiIndexing.CreateTotalOrder(dim, 2)
-	asg2 = AdaptiveSparseGrid(mset2, leja01_open_nested, tol=tol2, max_fcn_evals=N_quad2)
-	result2, eval_dict_adapt2, final_pts2_ref_quad, final_wts2_ref_quad = adaptiveIntegrate!(asg2, integral_fcn2, verbose=true)
-
-	final_pts2_ref = final_pts2_ref_quad
-	final_wts2_ref = final_wts2_ref_quad
-	eval_dict2 = eval_dict_adapt2
-end
-  ╠═╡ =#
 
 # ╔═╡ 905ca806-53bc-4072-ba77-616ad153d8d5
 begin
 	wts2_adapt = [eval_dict2[final_pts2_ref[:,j]]*final_wts2_ref[j] for j in eachindex(final_wts2_ref)]
 	wts2_adapt /= sum(wts2_adapt)
 	pts2_adapt = Inverse(trimap1_comp, zeros(0,size(final_pts2_ref,2)), final_pts2_ref)
-	keep_wts2 = wts2_adapt .!= 0. #.& (abs.(wts2_adapt) .< 20/length(wts2_adapt))
+	keep_wts2 = wts2_adapt .!= 0.
 	wts2_adapt = wts2_adapt[keep_wts2]
 	pts2_adapt = pts2_adapt[:, keep_wts2]
-	# pts2_adapt, wts2_adapt = Utils.quadratureESSThresh(pts2_adapt, wts2_adapt, eps())
 	@info "We keep $(length(wts2_adapt)) quadrature points"
 end
 
@@ -468,9 +427,8 @@ density_plot_3
 
 # ╔═╡ 0f389681-3005-4a76-b6fa-d6020edd6944
 begin
-	tol3 = 1e-5
 	N_qmc3 = 50
-	pts3_qmc = qmc_points(rng, dim, N_qmc3)
+	pts3_qmc = Utils.qmc_points(rng, dim, N_qmc3)
 	function integral_fcn3(x)
 		prefix = zeros(0,1)
 		x_mat = collect(reshape(x, :, 1))
@@ -493,6 +451,7 @@ end
 
 # ╔═╡ 1a340220-ea4b-401b-959c-c20c1f3028dd
 begin
+	tol3 = 1e-5
 	function integral_fcn3_adapt(x)
 		eval_x = integral_fcn3(x)
 		eval_dict3[x] = eval_x
@@ -511,7 +470,7 @@ begin
 	wts3_adapt = [eval_dict3[final_pts3_ref[:,j]]*final_wts3_ref[j] for j in eachindex(final_wts3_ref)]
 	wts3_adapt /= sum(wts3_adapt)
 	pts3_adapt = Inverse(trimap2_comp, zeros(0,size(final_pts3_ref,2)), final_pts3_ref)
-	keep_wts3 = (wts3_adapt .!= 0.) .& (abs.(wts3_adapt) .< 10/length(wts3_adapt))
+	keep_wts3 = (wts3_adapt .!= 0.) #.& (abs.(wts3_adapt) .< 10/length(wts3_adapt))
 	wts3_adapt = wts3_adapt[keep_wts3]
 	pts3_adapt = pts3_adapt[:, keep_wts3]
 	@info "We keep $(length(wts3_adapt)) quadrature points"
@@ -577,12 +536,12 @@ end
 pullback_samps = Inverse(trimap2_comp, zeros(0, N_pullback_samps), ref_pullback_samps)
 
 # ╔═╡ 732b6e9c-55d6-47d5-ae62-80a081c365f5
-Utils.scattermat(pullback_samps, lims=(-0.05,1.05), color=(:red,0.2))
+Utils.scattermat(pullback_samps, lims=(-0.05,1.05), color=(:red,0.2), title=L"Samples of $\overline{S}_3^\sharp\eta$")
 
 # ╔═╡ 5b2ab875-b55d-4c71-86b3-091c1e34f263
 begin
 	num_evals_total = length(eval_dict0)+length(eval_dict1)+length(eval_dict2)+length(eval_dict3)
-	@info "We've used a total of $num_evals_total PDE evaluations"
+	md"### We've used a total of $num_evals_total PDE evaluations"
 end
 
 # ╔═╡ Cell order:
@@ -597,13 +556,11 @@ end
 # ╟─b13d7a69-854f-4011-9b74-c29673c5b6d5
 # ╟─28b20fc2-488b-425c-a27b-dba40a8ae1e3
 # ╟─c59883e5-aefd-464c-af01-5742c0210ad1
-# ╠═699edad9-ae79-4510-98d6-c6155ce266aa
-# ╠═5d795265-8b3a-4996-b7c0-ef907901b2c4
-# ╠═efb3c6b1-e055-4ed7-8d8f-66fc934be845
+# ╟─efb3c6b1-e055-4ed7-8d8f-66fc934be845
 # ╠═d0921384-1ee5-4f0c-9c2e-387a1f5a1292
 # ╠═89f11f95-7004-4d95-9ba3-9508dc5cf5d8
 # ╠═98ba7d89-4512-40a6-9982-c0626b233714
-# ╠═0e89d55c-ca6d-4ec5-b254-8975c3ccaf2e
+# ╟─0e89d55c-ca6d-4ec5-b254-8975c3ccaf2e
 # ╠═2999ce0e-8cf6-481e-8f6d-f26900d6633e
 # ╠═fea5d9dc-b45e-401e-9ac0-d1442ba380e6
 # ╠═f4b7667d-cf74-4e47-9765-37b367d9e0ce
@@ -619,7 +576,7 @@ end
 # ╟─f9ffc80f-a7a9-4fc7-a135-10b069e05b37
 # ╟─99f9c8d9-adec-47d3-98a6-4fd1344376c0
 # ╠═d493b869-0eaf-4976-a53e-7b6b3cd6fb0c
-# ╠═78381852-5420-4db5-a5d0-fc2b9379cdb8
+# ╠═f565a067-0439-4159-9440-ce11f91d692c
 # ╠═905ca806-53bc-4072-ba77-616ad153d8d5
 # ╟─ba9d6670-c30f-4f65-a27c-ab264d2f33c1
 # ╠═8c84c3df-4bad-4eb9-9222-fabf01de847c
@@ -639,4 +596,4 @@ end
 # ╠═8c0a1886-abc2-4de6-bc38-0d72f61a7159
 # ╠═d2ebb451-c086-42cb-9672-33ba93d50018
 # ╠═732b6e9c-55d6-47d5-ae62-80a081c365f5
-# ╠═5b2ab875-b55d-4c71-86b3-091c1e34f263
+# ╟─5b2ab875-b55d-4c71-86b3-091c1e34f263

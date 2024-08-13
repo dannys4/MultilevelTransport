@@ -1,5 +1,5 @@
 module Utils
-using Distributions, FastGaussQuadrature, MParT, Random, LinearAlgebra, Optimization, OptimizationOptimisers, Dates, CairoMakie, JLD2
+using Distributions, FastGaussQuadrature, MParT, Random, LinearAlgebra, Optimization, OptimizationOptimisers, Dates, CairoMakie, JLD2, QuasiMonteCarlo
 
 using Distributions: _logpdf!, sampler, _rand!
 using Base: length, eltype
@@ -39,6 +39,37 @@ function Distributions._logpdf!(r::AbstractArray{<:Real}, d::PullbackDistributio
     r .+= out
 end
 
+struct PushforwardDistribution{T,R} <: ContinuousMultivariateDistribution
+    trimap::T
+    reference::R
+    function PushforwardDistribution(trimap::_T, reference::_R) where {_T,_R}
+        inDim = inputDim(trimap)
+        @assert outputDim(trimap) == length(reference) "Map output must be same dimension as reference"
+        new{_T,_R}(trimap, reference)
+    end
+end
+Base.length(d::PushforwardDistribution) = inputDim(d.trimap)
+Distributions.sampler(d::PushforwardDistribution) = d
+Base.eltype(d::PushforwardDistribution) = Float64
+function Distributions._rand!(rng::AbstractRNG, d::PushforwardDistribution, x::AbstractMatrix{<:Real})
+    n_pts = size(x,2)
+    @assert inputDim(d.trimap) == outputDim(d.trimap) "Only square maps supported for pullback sampling right now"
+    Distributions._rand!(rng, d.reference, x)
+    prefix = Matrix{Float64}(undef, 0, n_pts)
+    x .= Evaluate(d.trimap, x)
+end
+function Distributions._logpdf!(r::AbstractArray{<:Real}, d::PushforwardDistribution, x::AbstractMatrix{<:Real})
+    n_pts = length(r)
+    @assert length(r) == size(x,2) "out and pts must be the same dimension"
+    prefix = Matrix{Float64}(undef, 0, n_pts)
+    targ_to_ref = Inverse(d.trimap, prefix, x)
+    out = LogDeterminant(d.trimap, targ_to_ref)
+    if outputDim(d.trimap) == 1 && !isa(d.reference, PushforwardDistribution)
+        targ_to_ref = vec(targ_to_ref)
+    end
+    logpdf!(r, d.reference, targ_to_ref)
+    r .-= out
+end
 
 ## Map objectives
 function unif_objective(coeffs, params)
@@ -387,6 +418,16 @@ function CreateMarginalDensityPlot(dim, grid_1d, marginals_1d, marginals_2d, nam
     end
     save(joinpath(img_prefix,"$(name)_$(now()).pdf"), fig_models)
     fig_models
+end
+
+function qmc_points(rng, dim, N_pts; scramble_method=OwenScramble, sample_method=SobolSample)
+	base = QuasiMonteCarlo.nextprime(dim)
+	pad = ceil(Int, log(base, N_pts))
+	scr = scramble_method(;base, pad, rng)
+	N_samps = base^pad
+	qmc_sample = QuasiMonteCarlo.sample(N_samps, dim, sample_method())
+	qmc_sample = randomize(qmc_sample, scr)
+	qmc_sample[:,1:N_pts]
 end
 
 end
