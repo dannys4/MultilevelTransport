@@ -177,6 +177,7 @@ begin
 	pts0_markersize = 30sqrt.(abs.(wts0_adapt)/maximum(abs.(wts0_adapt)))
 	Utils.scattermat(pts0_adapt, color=wts0_adapt, add_hist=false, markersize = pts0_markersize, lims=(-0.05,1.05), title="ASG Points+weights", gridlayout = gl_adapt_quad0)
 	Colorbar(fig_adapt_quad0[1,2], colorrange=extrema(wts0_adapt))
+	saveFigure("quad0", fig_adapt_quad0)
 	fig_adapt_quad0
 end
 
@@ -279,6 +280,7 @@ begin
 	pts1_markersize = 30sqrt.(abs.(wts1_adapt)/maximum(abs.(wts1_adapt)))
 	Utils.scattermat(pts1_adapt, color=wts1_adapt, add_hist=false, markersize = pts1_markersize, lims=(-0.05,1.05), title="ASG Points+weights", gridlayout = gl_adapt_quad1)
 	Colorbar(fig_adapt_quad1[1,2], colorrange=extrema(wts1_adapt))
+	saveFigure("quad1", fig_adapt_quad1)
 	fig_adapt_quad1
 end
 
@@ -578,7 +580,7 @@ end
 # ╠═d493b869-0eaf-4976-a53e-7b6b3cd6fb0c
 # ╠═f565a067-0439-4159-9440-ce11f91d692c
 # ╠═905ca806-53bc-4072-ba77-616ad153d8d5
-# ╟─ba9d6670-c30f-4f65-a27c-ab264d2f33c1
+# ╠═ba9d6670-c30f-4f65-a27c-ab264d2f33c1
 # ╠═8c84c3df-4bad-4eb9-9222-fabf01de847c
 # ╠═26094616-f85d-4d91-9a81-a64f7e455200
 # ╠═28191a50-9a21-474a-9a90-e4dc93705749
@@ -587,7 +589,7 @@ end
 # ╠═0f389681-3005-4a76-b6fa-d6020edd6944
 # ╠═1a340220-ea4b-401b-959c-c20c1f3028dd
 # ╠═a6265e02-fb83-45b8-a896-ba688e1eaa4a
-# ╟─8ba2d67e-e6b6-43bc-b20b-dac2e0e443ed
+# ╠═8ba2d67e-e6b6-43bc-b20b-dac2e0e443ed
 # ╠═9e7d4022-c170-4689-bbef-738c8674696e
 # ╠═b82ae736-166b-4c9c-ba5b-f776d1144750
 # ╠═e257f41a-4c22-4414-9b14-71feeabd6aee
