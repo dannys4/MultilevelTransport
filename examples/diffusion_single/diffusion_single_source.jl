@@ -576,7 +576,7 @@ begin
 	ax_3_quad_adapt = Axis(fig_3_quad_adapt[1,1], limits=(0.,1.,0.,1.), xlabel=L"\theta_1", ylabel=L"\theta_2", title=L"Adapted Training Quadrature, $\ell(3)$", aspect=1.)
 	sc_3_quad_adapt = scatter!(pts3_adapt, color=wts3_adapt, markersize=30sqrt.(abs.(wts3_adapt)/maximum(abs.(wts3_adapt))))
 	Colorbar(fig_3_quad_adapt[1,2], sc_3_quad_adapt)
-	saveFigure("quad4_adaptive", fig_3_quad_adapt)
+	saveFigure("quad3_adaptive", fig_3_quad_adapt)
 	fig_3_quad_adapt
 end
 
@@ -634,7 +634,7 @@ We now see very good posterior estimation, and we have only used $(length(eval_d
 # ╟─48cc8ea1-b70b-4558-ba13-6fe72dfc1297
 # ╠═c062f0ea-4a7c-4148-95dd-2944b1aae86c
 # ╠═d3f44f09-1ca6-47c6-b649-a4bf0b1fa22b
-# ╟─af0986d7-4fd2-4c7a-aeee-2cee66093916
+# ╠═af0986d7-4fd2-4c7a-aeee-2cee66093916
 # ╟─4915dfd6-5c16-4b9c-a70f-c85c674baab2
 # ╠═7f85d410-223b-43ea-88e1-bb71be855143
 # ╟─65903c87-a609-4aaa-ba74-f2b8b721dce1
@@ -645,7 +645,7 @@ We now see very good posterior estimation, and we have only used $(length(eval_d
 # ╟─a21d0607-abdc-457a-9cfe-8656c7854f67
 # ╠═2169a9ee-8894-4793-a6e1-1d4e1f403973
 # ╟─4d88b7f1-7a7e-4ba8-a2a6-a77b899da795
-# ╠═da926f8f-0498-47a1-982d-e0d72033c132
+# ╟─da926f8f-0498-47a1-982d-e0d72033c132
 # ╟─52687e66-a231-4a98-85ef-068415bd07a2
 # ╠═9670e222-929b-48e7-8f7e-068614197ef8
 # ╠═a8e6e05e-3b92-42bb-80ee-6007500c4641
@@ -653,7 +653,7 @@ We now see very good posterior estimation, and we have only used $(length(eval_d
 # ╟─a2fc8d73-73cb-4db9-9e74-9d46497ef7d4
 # ╟─537dba0f-13b1-4fc7-8797-65c6de2f743a
 # ╠═d1dc3c42-e44d-4cc5-848f-d1067e01e762
-# ╠═1ca4db81-1bac-4663-abfe-ebff574d506e
+# ╟─1ca4db81-1bac-4663-abfe-ebff574d506e
 # ╟─2ae3b0ff-b264-413e-98f9-265118b39a39
 # ╠═07a5e36d-641f-4029-a507-deadb5ed90fb
 # ╟─c6fa5047-ceff-4560-b49e-8819284479fa
@@ -678,10 +678,10 @@ We now see very good posterior estimation, and we have only used $(length(eval_d
 # ╟─e6ca72c6-c29b-4492-9a84-bad6a87343a2
 # ╟─359610a8-0057-4d0d-b08b-e06fb68d3700
 # ╠═39909e20-6d1c-412a-93c0-4bf83d01a72e
-# ╠═8958149d-f85a-46ab-b257-2a527285f87f
+# ╟─8958149d-f85a-46ab-b257-2a527285f87f
 # ╟─cd973bd2-aaa5-4fc2-bb3d-f5a49ae3f3ca
 # ╠═33b5b049-e6ed-40a0-9b97-cc3c8b69fe89
 # ╠═bae6c245-9bb9-4632-8b45-1094934a3609
 # ╟─d9bf626e-0eda-4996-b2aa-cfc656719be9
-# ╠═c7e3894e-1cbf-4686-9980-79810b726c43
+# ╟─c7e3894e-1cbf-4686-9980-79810b726c43
 # ╟─1a3336f6-5a57-4ba6-b961-267c11cc3786

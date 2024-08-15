@@ -12,7 +12,10 @@ begin
 end
 
 # ╔═╡ c98a14fc-b7f7-4c8a-8d0c-2873550b77d9
-using MrHyDE, MParT, Distributions, CairoMakie, Statistics, Random, Dates, LinearAlgebra, PlutoUI, JLD2, ProgressLogging
+using MrHyDE, MParT, Distributions, CairoMakie, Statistics, Random, Dates, LinearAlgebra, PlutoUI, JLD2, ProgressLogging, SparseQuadrature; import MultiIndexing
+
+# ╔═╡ 8d7a32a9-3643-45b6-9d12-f293881991fd
+using FastGaussQuadrature
 
 # ╔═╡ b0fd5474-620f-47c5-905b-21f1aaeec745
 begin
@@ -58,7 +61,7 @@ begin
 	rng = Xoshiro(2840282)
 	obs_interface = ObservationInterface("input.yaml", pde_params)
 	dim = length(pde_params)
-	use_serialized=false
+	use_serialized=true
 end
 
 # ╔═╡ 4a692257-2328-43d2-9604-cf888e1deabd
@@ -100,484 +103,424 @@ begin
 	fig_likelihoods
 end
 
-# ╔═╡ f181913a-51df-4a79-a95f-677089dd955a
-# ╠═╡ disabled = true
-#=╠═╡
+# ╔═╡ ad1dea55-09bd-4e98-8204-c2362f69b931
 begin
-	N_samps = 13^2
-	Random.seed!(rng, 29482048)
-	reference_dist = product_distribution(fill(Uniform(),2))
-	
-	sample_method = :quad
+	Random.seed!(8402840)
+	N_qmc0 = 150
+	# pts0_qmc, wts0_qmc = Utils.CreateTensorQuadrature(Int(sqrt(N_qmc0)), dim)
+	pts0_qmc = Utils.qmc_points(rng, dim, N_qmc0)
+	wts0_qmc = fill(1/N_qmc0, N_qmc0)
+	function integral_fcn0(x)
+		exp(-observe(obs_interface, collect(x))/(2obs_vars[1]))
+	end
+	eval_dict0 = Dict{Vector{Float64},Float64}()
+	qmc_est0 = []
+	@progress for j in axes(pts0_qmc,2)
+		eval_j = integral_fcn0(pts0_qmc[:,j])
+		eval_dict0[pts0_qmc[:,j]] = eval_j
+		push!(qmc_est0, eval_j*wts0_qmc[j])
+	end
+	qmc_est0 = sum(qmc_est0)
+end
 
-	# Setup training points and weights
-	train_pts1_first, train_wts1_prior = GetTrainingPoints(sample_method, N_samps, dim)
-	
-	# Ensure we have as many samples as we originally proposed (could change from quadrature method)
-	N_samps = length(train_wts1_prior)
-	
-	train_pts1 = train_wts1  = nothing
-	if use_serialized # Only train on wts that contribute more than x% of total mass
-		@load img_prefix*"serial/1/training.jld2" train_pts1_first train_wts1_prior neg_log_likelihood1
+# ╔═╡ d20767f7-4c34-4310-97ce-ea7e05bf7afc
+begin
+	tol0 = 1e-3
+	N_quad0 = 1000
+	function integral_fcn0_adapt(x)
+		eval_x = integral_fcn0(x)
+		eval_dict0[x] = eval_x
+		(eval_x - qmc_est0)^2
+	end
+	mset0 = MultiIndexing.CreateTotalOrder(dim, 3)
+	asg0 = AdaptiveSparseGrid(mset0, leja01_open_nested, tol=tol0)
+	result0, eval_dict0_adapt, final_pts0_adapt, final_wts0_adapt = adaptiveIntegrate!(asg0, integral_fcn0_adapt, verbose=true)
+
+	final_pts0 = hcat(final_pts0_adapt, pts0_qmc)
+	final_wts0 = vcat(length(final_wts0_adapt)*final_wts0_adapt, N_qmc0*wts0_qmc)
+	@info "Total evaluations, step 0: $(length(eval_dict0))"
+end
+
+# ╔═╡ eb76f011-8473-4a2a-a7c3-ab0e5a9eb8a2
+begin
+	wts0_adapt = [eval_dict0[final_pts0[:,j]]*final_wts0[j] for j in axes(final_pts0,2)]
+	wts0_adapt /= sum(wts0_adapt)
+	pts0_adapt, wts0_adapt = final_pts0, wts0_adapt
+	@info "We keep $(length(wts0_adapt)) quadrature points"
+end
+
+# ╔═╡ 791b5f64-a7a2-4ed4-a1fc-886ad6102116
+begin
+	fig_quad0 = Figure(size=(800,850))
+	ax_quad0 = Axis(fig_quad0[1,1], title=L"Quadrature, level $0$", limits=(-0.05,1.05,-0.05,1.05), titlesize=18)
+	pts0_markersize = 30sqrt.(abs.(wts0_adapt)/maximum(abs.(wts0_adapt)))
+	scatter!(pts0_adapt, color=wts0_adapt, markersize=pts0_markersize)
+	Colorbar(fig_quad0[1,2], colorrange=extrema(wts0_adapt))
+	saveFigure("quad0", fig_quad0)
+	fig_quad0
+end
+
+# ╔═╡ e66ee6fc-28e1-4212-a847-81a381092158
+begin
+	total_order_0 = 7
+	serialize_prefix_0 = joinpath(serial_prefix, "0/")
+	if !use_serialized
+		trimap0 = Utils.deserialize_map(dim, serialize_prefix_0)
 	else
-		# Observe each of the mesh sizes
-		neg_log_likelihood1 = Vector{Float64}(undef, size(train_pts1_first,2))
-		@progress for j in axes(train_pts1_first,2)
-			neg_log_likelihood1[j] = observe(obs_interface, train_pts1_first[:,j])
-		end
-		@save img_prefix*"serial/1/training.jld2" train_pts1_first train_wts1_prior neg_log_likelihood1
+		trimap0,_ = Utils.TrainTransport_UniformRef(total_order_0, pts0_adapt, wts0_adapt, maxiters=400, solver=Utils.AdaBelief(), L2_penalty=order->1e-1, serialize_prefix=serialize_prefix_0)
 	end
-	train_log_wts1_first = -neg_log_likelihood1/(2*obs_vars[1]) + log.(train_wts1_prior)
-	train_wts1_first = exp.(train_log_wts1_first .- log(sum(exp,train_log_wts1_first)))
-	
-	wt_thresh = 1e-4
-	keep_wts1 = train_wts1_first .> wt_thresh
-	train_wts1 = train_wts1_first[keep_wts1]
-	train_pts1 = train_pts1_first[:,keep_wts1]
-	
-	relerr = m->sqrt(sum(abs2, m - ref_mean)/sum(abs2, ref_mean))
-	train_pts1_mat = train_pts1
-	level1_prior_mean = train_pts1_mat*train_wts1
 end
-  ╠═╡ =#
 
-# ╔═╡ 48b3eccd-d151-4071-86cd-8c7bb4bf6103
-#=╠═╡
+# ╔═╡ 57e4c0ca-d3f5-4e59-8bda-5e7812ade4de
 begin
-	fig_quadrule1 = Figure()
-	ax_quadrule1 = Axis(fig_quadrule1[1,1], aspect=1., title=L"$ $First quadrature rule", titlesize=18, limits=(0.,1.,0.,1.))
-	markersize_quadrule1 = 20sqrt.(train_wts1/maximum(train_wts1))
-	scatter!(train_pts1, markersize=markersize_quadrule1, color=train_wts1)
-	save(img_prefix*"quadrule1_$(now()).pdf", fig_quadrule1)
-	fig_quadrule1
-end
-  ╠═╡ =#
+	ref_distribution = product_distribution(fill(Uniform(),dim))
+	pullback_trimap0 = Utils.PullbackDistribution(trimap0, ref_distribution)
+end;
 
-# ╔═╡ c4b01ac0-eefb-458e-826b-88104c1e13c1
-function TrainTransport(maxOrder, train_pts, train_wts; basisType="Legendre", posFuncType="SoftPlus", quadMinSub=5, quadPts=16, basisNorm=true, solver=Optimisers.NAdam(0.1), maxiters=1000, L2_penalty=Returns(0.), serialize_prefix=nothing, nugget=0.)
-	dim = size(train_pts,1)
-	msets = [MParT.CreateNonzeroDiagTotalOrder(d, maxOrder) for d in 1:dim]
-	map_opts = MapOptions(isCompact=true, quadType="AdaptiveClenshawCurtis"; basisType, posFuncType, quadMinSub, quadPts, basisNorm, nugget)
-	if isa(serialize_prefix, String)
-		for (j, mset_j) in enumerate(msets)
-			Serialize(mset_j, serialize_prefix*"mset_$(j)_$(now()).mt")
-		end
-		Serialize(map_opts, serialize_prefix*"map_opts_$(now()).mt")
-	end
-	comps = [CreateComponent(Fix(mset, true), map_opts) for mset in msets]
-	trimap = TriangularMap(comps)
-	L2_reg = Diagonal(reduce(vcat, CreatePenalty(L2_penalty, mset) for mset in msets))
-	optim_params = (trimap, train_pts, train_wts, L2_reg)
-	fcn = OptimizationFunction(unif_objective, grad=unif_objective_grad!)
-	prob = OptimizationProblem(fcn, zeros(numCoeffs(trimap)), optim_params)
-	callback = CallbackProgressFunctor(0)
-	res = solve(prob, solver; maxiters, callback)
-	SetCoeffs(trimap, res.u)
-	if isa(serialize_prefix, String)
-		MParT.Serialize(trimap[], serialize_prefix*"trimap_$(now()).mt")
-	end
-	trimap, res
-end
-
-# ╔═╡ 78f8aed1-a565-4202-aedb-960ff98f35ad
-function TrainTransport_ML(maxOrder, train_pts, train_wts, prev_map; basisType="Legendre", posFuncType="SoftPlus", quadMinSub=5, quadPts=16, basisNorm=true, solver=Optimisers.NAdam(0.1), maxiters=1000, L2_penalty=Returns(0.), serialize_prefix=nothing, nugget=0.)
-	dim = size(train_pts,1)
-	msets = [MParT.CreateNonzeroDiagTotalOrder(j, maxOrder) for j in 1:dim]
-	map_opts = MapOptions(isCompact=true, quadType="AdaptiveClenshawCurtis"; basisType, posFuncType, quadMinSub, quadPts, basisNorm, nugget)
-	if isa(serialize_prefix, String)
-		for (j, mset_j) in enumerate(msets)
-			Serialize(mset_j, serialize_prefix*"mset_$(j)_$(now()).mt")
-		end
-		Serialize(map_opts, serialize_prefix*"map_opts_$(now()).mt")
-	end
-	comps = [CreateComponent(Fix(mset, true), map_opts) for mset in msets]
-	trimap = TriangularMap(comps)
-	diag_penalty = Diagonal(reduce(vcat, map(mset->CreatePenalty(L2_penalty, mset), msets)))
-	optim_params = (trimap, train_pts, train_wts, diag_penalty, prev_map)
-	fcn = OptimizationFunction(unif_multilevel_objective_KL, grad=unif_multilevel_objective_KL_grad!)
-	u0 = numCoeffs(prev_map) == numCoeffs(trimap) ? CoeffMap(prev_map) : zeros(numCoeffs(trimap))
-	prob = OptimizationProblem(fcn, u0, optim_params)
-	callback = CallbackProgressFunctor(0)
-	res = solve(prob, solver; maxiters, callback)
-	SetCoeffs(trimap, res.u)
-	if isa(serialize_prefix, String)
-		MParT.Serialize(trimap[], serialize_prefix*"trimap_$(now()).mt")
-	end
-	trimap, res
-end
-
-# ╔═╡ 2c1eef99-496b-4917-99df-a9cdae61dd3d
-function deserialize_map(dim, serialize_prefix; serialized_files = nothing, prefix = "")
-	if isnothing(serialized_files)
-		mset_prefixes = ntuple(j->prefix*"mset_$j", dim)
-		prefixes = (mset_prefixes..., prefix*"map_opts", prefix*"trimap")
-		all_files = readdir(serialize_prefix)
-		serialized_files = find_most_recent_files(prefixes, all_files)
-	end
-	mset_files = serialized_files[1:end-2]
-	map_opts_file = serialized_files[end-1]
-	trimap_file = serialized_files[end]
-	msets = map(fname->Fix(Deserialize_MultiIndexSet(serialize_prefix*fname),true), mset_files)
-	map_opts = Deserialize_MapOptions(serialize_prefix*map_opts_file)
-	inDim, outDim, coeffs = DeserializeMap(serialize_prefix*trimap_file)
-	trimap = TriangularMap(map(mset->CreateComponent(mset, map_opts), msets))
-	SetCoeffs(trimap, coeffs)
-	trimap
-end
-
-# ╔═╡ 9e3a18ab-2102-429c-b32e-5360a055d140
-#=╠═╡
+# ╔═╡ bace6d97-bc37-4182-bbec-d87eda57360a
 begin
-	trimap1 = res1 = nothing
-	serialize_prefix = img_prefix*"serial/1/"
-	if use_serialized
-		trimap1 = deserialize_map(dim, serialize_prefix)
+	fig_contour0 = Figure(size=(800,400))
+	ax_contour_pullback0 = Axis(fig_contour0[1,1], title= L"Pullback density $S^\sharp_0\eta$")
+	ax_contour_true0 = Axis(fig_contour0[1,2], title=L"True density $\pi_0(\theta_x,\theta_y)$")
+	pullback_logpdf0 = zeros(size(grid_2d,2))
+	Distributions.pdf!(pullback_logpdf0, pullback_trimap0, grid_2d)
+	pullback_logpdf0 = reshape(pullback_logpdf0, length(grid_1d),:)
+	heatmap!(ax_contour_pullback0, grid_1d, grid_1d, exp.(pullback_logpdf0))
+	heatmap!(ax_contour_true0, grid_1d, grid_1d, reshape(likelihood_evals[1], length(grid_1d),:))
+	saveFigure("pullback0", fig_contour0)
+	fig_contour0
+end
+
+# ╔═╡ 212f86e1-3bb0-41a1-af55-db2da6ffef3c
+density_floor=1e-8
+
+# ╔═╡ e4111b4d-ad2f-477b-9607-b5470a1f1a2a
+begin
+	N_qmc1 = 25
+	pts1_qmc = Utils.qmc_points(rng, dim, N_qmc1)
+	eval_dict1 = Dict{Vector{Float64},Float64}()
+	function integral_fcn1(x)
+		prefix = zeros(0,1)
+		x_mat = collect(reshape(x, :, 1))
+		pullback_x = Inverse(trimap0, prefix, x_mat)
+		log_likelihood = -observe(obs_interface, pullback_x[:])/(obs_vars[2])
+		log_pullback = [0.]
+		# if exp(log_likelihood) < density_floor
+		# 	return 0.
+		# end
+		Distributions.logpdf!(log_pullback, pullback_trimap0, pullback_x)
+		exp(log_likelihood - log_pullback[])
+	end
+	@progress for j in axes(pts1_qmc,2)
+		eval_dict1[pts1_qmc[:,j]] = integral_fcn1(pts1_qmc[:,j])
+	end
+	qmc_est1 = mean(values(eval_dict1))
+end
+
+# ╔═╡ a82d0f89-f4de-4fe8-aec5-ec238e55e811
+begin
+	tol1 = 1e-3
+	N_quad1 = 1000
+	function integral_fcn1_adapt(x)
+		eval_x = integral_fcn1(x)
+		eval_dict1[x] = eval_x
+		(eval_x - qmc_est1)^2
+	end
+	mset1 = MultiIndexing.CreateTotalOrder(dim, 3)
+	asg1 = AdaptiveSparseGrid(mset1, leja01_open_nested, tol=tol1, max_fcn_evals=N_quad1)
+	result1, eval_dict1_adapt, final_pts1_ref_adapt, final_wts1_ref_adapt = adaptiveIntegrate!(asg1, integral_fcn1_adapt, verbose=true)	
+
+	@info "Level 1 total evaluations: $(length(eval_dict1))"
+end
+
+# ╔═╡ 437612bb-2175-4734-95d9-b1c43af98075
+begin	
+	final_pts1_ref = hcat(final_pts1_ref_adapt, pts1_qmc)
+	final_wts1_ref = vcat(length(final_wts1_ref_adapt)*final_wts1_ref_adapt, ones(N_qmc1))
+
+	wts1_adapt = [eval_dict1[final_pts1_ref[:,j]]*final_wts1_ref[j] for j in eachindex(final_wts1_ref)]
+	wts1_adapt /= sum(wts1_adapt)
+	pts1_adapt = Inverse(trimap0, zeros(0,size(final_pts1_ref,2)), final_pts1_ref)
+	keep_wts1 = wts1_adapt .!= 0.
+	wts1_adapt = wts1_adapt[keep_wts1]
+	pts1_adapt = pts1_adapt[:,keep_wts1]
+	@info "We keep $(length(wts1_adapt)) quadrature points"
+end
+
+# ╔═╡ b0eb5bc6-1995-4299-a3c5-fc77e1724eb6
+begin
+	fig_quad1 = Figure(size=(800,850))
+	ax_quad1 = Axis(fig_quad1[1,1], title=L"Quadrature rule, level $1$", titlesize=18, limits=(-0.05,1.05,-0.05,1.05))
+	pts1_markersize = 30sqrt.(abs.(wts1_adapt)/maximum(abs.(wts1_adapt)))
+	scatter!(pts1_adapt, color=wts1_adapt, markersize=pts1_markersize)
+	Colorbar(fig_quad1[1,2], colorrange=extrema(wts1_adapt))
+	saveFigure("quad1", fig_quad1)
+	fig_quad1
+end
+
+# ╔═╡ 5fef6d35-8166-4efa-9f17-9ff6445f8784
+begin
+	total_order_1 = 2
+	serialize_prefix_1 = joinpath(img_prefix, "serial/1/")
+	if !use_serialized
+		trimap1 = Utils.deserialize_map(dim, serialize_prefix_1)
 	else
-		maxOrder1 = 15
-		trimap1, res1 = TrainTransport(maxOrder1, train_pts1, train_wts1, maxiters=1000, L2_penalty=order->1e-3*(order-1), serialize_prefix=img_prefix*"serial/1/", quadPts=16, solver=Optimisers.NAdam(0.01), nugget=1e-2)
+		trimap1,_ = Utils.TrainTransport_UniformPullbackRef(total_order_1, pts1_adapt, wts1_adapt, trimap0, maxiters=200, solver=Utils.AdaBelief(), L2_penalty=order->1e-1, serialize_prefix=serialize_prefix_1)
 	end
 end
-  ╠═╡ =#
 
-# ╔═╡ d431f0ce-ddf0-4059-8015-f6406d4bd957
-#=╠═╡
+# ╔═╡ 15184ec6-5fe9-42e2-b9b9-5fe4139108cc
 begin
-	fig_contour1 = Figure(size=(1200,400))
+	trimap1_comp = ComposedMap([trimap1, trimap0])
+	pullback_trimap1 = Utils.PullbackDistribution(trimap1_comp, ref_distribution)
+	md"Now we create $\overline{S}_1 = \overline{S}_0\circ S_1$"
+end
+
+# ╔═╡ c59c71b3-eaab-441c-adeb-b15b76d0ed02
+begin
+	fig_contour1 = Figure(size=(800,400))
 	ax_contour_pullback1 = Axis(fig_contour1[1,1], title= L"Pullback density $S^\sharp_1\eta$")
 	ax_contour_true1 = Axis(fig_contour1[1,2], title=L"True density $\pi_1(\theta_x,\theta_y)$")
-	ax_ratio1 = Axis(fig_contour1[1,3], title=L"Ratio $\pi_1/S^\sharp_1\eta$")
-	pullback_trimap1 = PullbackDistribution(trimap1, reference_dist)
-	pullback_pdf1 = zeros(size(grid_2d,2))
-	Distributions.pdf!(pullback_pdf1, pullback_trimap1, grid_2d)
-	pullback_pdf1 = reshape(pullback_pdf1, length(grid_1d),:)
-	pullback_pdf1[1,1] = 0
-	# pullback_pdf1[end,end] = 0
-	# pullback_pdf1[1,end] = 0
-	# pullback_pdf1[end,1] = 0
-	heatmap!(ax_contour_pullback1, grid_1d, grid_1d, pullback_pdf1)
-	heatmap!(ax_contour_true1, grid_1d, grid_1d, reshape(likelihood_evals[1], length(grid_1d),:))
-	heatmap!(ax_ratio1, grid_1d, grid_1d, reshape(likelihood_evals[1], length(grid_1d),:) ./ pullback_pdf1)
-	save(img_prefix*"pullback1_$(now()).pdf", fig_contour1)
+	pullback_logpdf1 = zeros(size(grid_2d,2))
+	Distributions.pdf!(pullback_logpdf1, pullback_trimap1, grid_2d)
+	pullback_logpdf1 = reshape(pullback_logpdf1, length(grid_1d),:)
+	offset1 = 0
+	heatmap!(ax_contour_pullback1, grid_1d[1+offset1:end-offset1], grid_1d[1+offset1:end-offset1], exp.(pullback_logpdf1)[1+offset1:end-offset1,1+offset1:end-offset1])
+	heatmap!(ax_contour_true1, grid_1d, grid_1d, reshape(likelihood_evals[2], length(grid_1d),:))
+	saveFigure("pullback1", fig_contour1)
 	fig_contour1
 end
-  ╠═╡ =#
 
-# ╔═╡ 112404ac-cc3d-44c7-a9fe-775fab993543
-# ╠═╡ disabled = true
-#=╠═╡
+# ╔═╡ 85208d54-555a-46ef-833c-240c47c182a9
 begin
-	fig_contour1_push = Figure()
-	pushforward_pdf1_fname = img_prefix*"serial/1/pushforward.jld2"
-	ax_contour1_push = Axis(fig_contour1_push[1,1], title=L"Pushforward density $S_\sharp \pi_1$", aspect=1.)
-	pushforward_pdf1 = nothing
-	if use_serialized
-		@load pushforward_pdf1_fname pushforward_pdf1
-	else
-		mrhyde_dist1 = MrHyDELikelihood(obs_interface, obs_vars[1], dim)
-		pushforward_dist1 = PushforwardDistribution(trimap1, mrhyde_dist1)
-		pushforward_pdf1 = zeros(size(grid_2d,2))
-		Distributions.pdf!(pushforward_pdf1, pushforward_dist1, grid_2d)
-		@save pushforward_pdf1_fname pushforward_pdf1
+	N_qmc2 = 75
+	pts2_qmc = Utils.qmc_points(rng, dim, N_qmc2)
+	function integral_fcn2(x)
+		prefix = zeros(0,1)
+		x_mat = collect(reshape(x, :, 1))
+		pullback_x = Inverse(trimap1_comp, prefix, x_mat)
+		log_likelihood = -observe(obs_interface, pullback_x[:])/(2obs_vars[3])
+		# if exp(log_likelihood) < density_floor
+		# 	return 0.
+		# end
+		log_pullback = [0.]
+		Distributions.logpdf!(log_pullback, pullback_trimap1, pullback_x)
+		exp(log_likelihood - log_pullback[])
 	end
-	pushforward_pdf1 = reshape(pushforward_pdf1, length(grid_1d), :)
-	hm_pushforward1 = heatmap!(grid_1d, grid_1d, pushforward_pdf1)
-	Colorbar(fig_contour1_push[1,2], hm_pushforward1)
-	fig_contour1_push
-end
-  ╠═╡ =#
-
-# ╔═╡ d173c21d-ffd2-4f3f-8c3c-60de95e424d9
-#=╠═╡
-begin
-	N_samps2 = 13^2
-	Random.seed!(rng,28402)
-	# Setup training points and weights
-	train_pts2_prior, train_wts2_prior = GetTrainingPoints(:quad, N_samps2, dim; rng)
-	N_samps2 = length(train_wts2_prior)
-	train_pts2_first = Inverse(trimap1, zeros(0,N_samps2), train_pts2_prior)
+	eval_dict2 = Dict{Vector{Float64},Float64}()
+	@progress for j in axes(pts2_qmc,2)
+		eval_dict2[pts2_qmc[:,j]] = integral_fcn2(pts2_qmc[:,j])
+	end
 	
-	obs_samps2 = nothing
-	obs_samps2_fname = img_prefix*"serial/2/obs_samps.jld2"
-	if use_serialized
-		@load obs_samps2_fname obs_samps2
-	else
-		obs_samps2 = Vector{Float64}(undef, N_samps2)
-		@progress for j in axes(train_pts2_first,2)
-			obs_samps2[j] = observe(obs_interface, train_pts2_first[:,j])
-		end
-		@save obs_samps2_fname obs_samps2
+	qmc_est2 = mean(values(eval_dict2))
+end
+
+# ╔═╡ 31b3f909-9f13-4a3d-8895-b605419f8562
+begin
+	tol2 = 1e-3
+	N_quad2 = 1000
+	function adapt_quad_integral_fcn2(x)
+		eval_x = integral_fcn2(x)
+		eval_dict2[x] = eval_x
+		eval_x-qmc_est2
 	end
-	pullback_train_pts2 = Vector{Float64}(undef, N_samps2)
-	Distributions.logpdf!(pullback_train_pts2, pullback_trimap1, train_pts2_first)
-	train_log_wts2_first = -obs_samps2/obs_vars[2] - pullback_train_pts2 .+ log.(train_wts2_prior)
-	train_wts2_first = exp.(train_log_wts2_first .- log(sum(exp, train_log_wts2_first)))
-	keep_wts2 = train_wts2_first .> wt_thresh
-	train_wts2 = train_wts2_first[keep_wts2]
-	train_pts2 = train_pts2_first[:,keep_wts2]
-end
-  ╠═╡ =#
+	mset2 = MultiIndexing.CreateTotalOrder(dim, 3)
+	asg2 = AdaptiveSparseGrid(mset2, leja01_open_nested, tol=tol2, max_fcn_evals=N_quad2)
+	result2, eval_dict_adapt2, final_pts2_ref_quad, final_wts2_ref_quad = adaptiveIntegrate!(asg2, adapt_quad_integral_fcn2, verbose=true)
 
-# ╔═╡ 43a1612c-94ab-4ed3-9f98-2195ae387316
-#=╠═╡
-begin
-	fig_quadrule2 = Figure()
-	ax_quadrule2 = Axis(fig_quadrule2[1,1], aspect=1., title=L"$ $Second quadrature rule", titlesize=18, limits=(0.,1.,0.,1.))
-	markersize_quadrule2 = 20sqrt.(train_wts2/maximum(train_wts2))
-	scatter!(train_pts2, markersize=markersize_quadrule2, color=train_wts2)
-	save(img_prefix*"quadrule2_$(now()).pdf", fig_quadrule2)
-	fig_quadrule2
+	final_pts2_ref = hcat(final_pts2_ref_quad, pts2_qmc)
+	final_wts2_ref = vcat(length(final_wts2_ref_quad)*final_wts2_ref_quad, ones(N_qmc2))
+	@info "Level 2: $(length(eval_dict2)) evaluations"
 end
-  ╠═╡ =#
 
-# ╔═╡ c081db9b-755a-4695-a128-28cb7689bd74
-#=╠═╡
+# ╔═╡ d9152505-63ab-4099-9564-695767497e5e
 begin
-	maxOrder2 = 10
-	trimap2 = res2 = nothing
-	serialize_prefix2 = img_prefix*"serial/2/"
-	if use_serialized
-		trimap2 = deserialize_map(dim, serialize_prefix2)
+	wts2_adapt = [eval_dict2[final_pts2_ref[:,j]]*final_wts2_ref[j] for j in eachindex(final_wts2_ref)]
+	wts2_adapt /= sum(wts2_adapt)
+	pts2_adapt = Inverse(trimap1_comp, zeros(0,size(final_pts2_ref,2)), final_pts2_ref)
+	keep_wts2 = wts2_adapt .!= 0.
+	wts2_adapt = wts2_adapt[keep_wts2]
+	pts2_adapt = pts2_adapt[:, keep_wts2]
+	@info "We keep $(length(wts2_adapt)) quadrature points"
+end
+
+# ╔═╡ 7dec0f14-0506-475f-9f37-9b88da45d2ab
+begin
+	fig_quad2 = Figure(size=(800,850))
+	ax_quad2 = Axis(fig_quad2[1,1], title=L"Quadrature rule, level $2$", titlesize=18, limits=(-0.05,1.05,-0.05,1.05))
+	pts2_markersize = 30sqrt.(abs.(wts2_adapt)/maximum(abs.(wts2_adapt)))
+	scatter!(pts2_adapt, color=wts2_adapt, markersize=pts2_markersize)
+	Colorbar(fig_quad2[1,2], colorrange=extrema(wts2_adapt))
+	saveFigure("quad2", fig_quad2)
+	fig_quad2
+end
+
+# ╔═╡ 93c6a882-0f6f-4aaa-a8d3-b66c8d924bc0
+begin
+	total_order_2 = 6
+	serialize_prefix_2 = joinpath(img_prefix, "serial/2/")
+	if !use_serialized
+		trimap2 = Utils.deserialize_map(dim, serialize_prefix_2)
 	else
-		trimap2, res2 = TrainTransport_ML(maxOrder2, train_pts2, train_wts2, trimap1, maxiters=500, L2_penalty=order->1e-2*(order-1), serialize_prefix=serialize_prefix2, solver=Optimisers.NAdam(0.01), quadPts=16, nugget=1e-3)
+		trimap2,_ = Utils.TrainTransport_UniformPullbackRef(total_order_2, pts2_adapt, wts2_adapt, trimap1_comp, maxiters=200, solver=Utils.AdaBelief(), L2_penalty=order->1e-3, serialize_prefix=serialize_prefix_2)
 	end
-	trimap2_comp = ComposedMap([trimap2, trimap1])
 end
-  ╠═╡ =#
 
-# ╔═╡ 599edaa7-a913-45b1-b811-4ee51e4989cb
-#=╠═╡
+# ╔═╡ cdfe3be8-d57a-4a61-a214-2ca4e760d80a
 begin
-	fig_contour2 = Figure(size=(1200,400))
-	ax_contour_pullback2 = Axis(fig_contour2[1,1], title= L"Pullback density $S^\sharp_2S^\sharp_1\eta$")
-	ax_contour_true2 = Axis(fig_contour2[1,2], title=L"True density $\pi_1(\theta_x,\theta_y)$")
-	ax_contour_ratio2 = Axis(fig_contour2[1,3], title=L"\pi_1(\theta_x,\theta_y)/S^\sharp_2S^\sharp_1\eta")
-	pullback_trimap2 = PullbackDistribution(trimap2_comp, reference_dist)
-	pullback_pdf2 = zeros(size(grid_2d,2))
-	Distributions.pdf!(pullback_pdf2, pullback_trimap2, grid_2d)
-	pullback_pdf2 = reshape(pullback_pdf2, length(grid_1d),:)
-	pullback_pdf2[1,:] .= 0.
-	pullback_pdf2[end,:] .= 0.
-	pullback_pdf2[:,end] .= 0.
-	pullback_pdf2[:,1] .= 0.
-	heatmap!(ax_contour_pullback2, grid_1d, grid_1d, pullback_pdf2)
-	heatmap!(ax_contour_true2, grid_1d, grid_1d, reshape(likelihood_evals[2], length(grid_1d),:))
-	heatmap!(ax_contour_ratio2, grid_1d, grid_1d, log.(reshape(likelihood_evals[2], length(grid_1d),:) ./ pullback_pdf2))
-	save(img_prefix*"pullback2_$(now()).pdf", fig_contour2)
+	trimap2_comp = ComposedMap([trimap2, trimap1, trimap0])
+	pullback_trimap2 = Utils.PullbackDistribution(trimap2_comp, ref_distribution)
+	md"Now we create $\overline{S}_2 = \overline{S}_0\circ S_1 \circ S_2$"
+end
+
+# ╔═╡ ed31b76c-4603-4ae5-9df6-477c14ee037a
+begin
+	fig_contour2 = Figure(size=(800,400))
+	ax_contour_pullback2 = Axis(fig_contour2[1,1], title= L"Pullback density $S^\sharp_2\eta$")
+	ax_contour_true2 = Axis(fig_contour2[1,2], title=L"True density $\pi_2(\theta_x,\theta_y)$")
+	pullback_logpdf2 = zeros(size(grid_2d,2))
+	Distributions.pdf!(pullback_logpdf2, pullback_trimap2, grid_2d)
+	pullback_logpdf2 = reshape(pullback_logpdf2, length(grid_1d),:)
+	offset2 = 0
+	heatmap!(ax_contour_pullback2, grid_1d[1+offset2:end-offset2], grid_1d[1+offset2:end-offset2], exp.(pullback_logpdf2)[1+offset2:end-offset2,1+offset2:end-offset2])
+	heatmap!(ax_contour_true2, grid_1d, grid_1d, reshape(likelihood_evals[3], length(grid_1d),:))
+	saveFigure("pullback2", fig_contour2)
 	fig_contour2
 end
-  ╠═╡ =#
 
-# ╔═╡ f5c4189d-38b8-4d4a-866e-083ff81b40c6
-#=╠═╡
+# ╔═╡ e3ed6d0c-ff1f-44c4-9405-d61d4f17d78c
+pullback_samps2 = Inverse(trimap2_comp, zeros(0,5000), rand(rng, dim, 5000))
+
+# ╔═╡ b0725333-cf97-4217-a21f-03f122816585
+scatter(pullback_samps2, color=(:red,0.25), markersize=18, axis=(;aspect=1.), figure=(;size=(800,800)))
+
+# ╔═╡ c2a4f1d1-0158-4b58-86cf-f426d98dc526
 begin
-	N_samps3 = 13^2
-	Random.seed!(rng,28402)
-	# Setup training points and weights
-	train_pts3_prior, train_wts3_prior = GetTrainingPoints(:quad, N_samps3, dim; rng)
-	N_samps3 = length(train_wts3_prior)
-	train_pts3_first = Inverse(trimap2_comp, zeros(0,N_samps3), train_pts3_prior)
+	N_qmc3 = 50
+	pts3_qmc = Utils.qmc_points(rng, dim, N_qmc3)
+	function integral_fcn3(x)
+		prefix = zeros(0,1)
+		x_mat = collect(reshape(x, :, 1))
+		pullback_x = Inverse(trimap2_comp, prefix, x_mat)
+		log_likelihood = -observe(obs_interface, pullback_x[:])/(2obs_vars[4])
+		# if exp(log_likelihood) < density_floor
+		# 	return 0.
+		# end
+		log_pullback = [0.]
+		Distributions.logpdf!(log_pullback, pullback_trimap2, pullback_x)
+		exp(log_likelihood - log_pullback[])
+	end
 	
-	obs_samps3 = nothing
-	obs_samps3_fname = img_prefix*"serial/3/obs_samps.jld2"
-	if use_serialized
-		@load obs_samps3_fname obs_samps3
-	else
-		obs_samps3 = Vector{Float64}(undef, N_samps3)
-		@progress for j in axes(train_pts3_first,2)
-			obs_samps3[j] = observe(obs_interface, train_pts3_first[:,j])
-		end
-		@save obs_samps3_fname obs_samps3
+	eval_dict3 = Dict{Vector{Float64},Float64}()
+	@progress for j in 1:N_qmc3
+		eval_dict3[pts3_qmc[:,j]] = integral_fcn3(pts3_qmc[:,j])
 	end
-	pullback_train_pts3 = Vector{Float64}(undef, N_samps3)
-	Distributions.logpdf!(pullback_train_pts3, pullback_trimap2, train_pts3_first)
-	train_log_wts3_first = -obs_samps3/obs_vars[3] - pullback_train_pts3 .+ log.(train_wts3_prior)
-	train_wts3_first = exp.(train_log_wts3_first .- log(sum(exp, train_log_wts3_first)))
-	keep_wts3 = train_wts3_first .> 1e-5
-	train_wts3 = train_wts3_first[keep_wts3]
-	train_pts3 = train_pts3_first[:,keep_wts3]
+	qmc_est3 = mean(values(eval_dict3))
 end
-  ╠═╡ =#
 
-# ╔═╡ f860bd67-2ee3-4168-8bc2-7f3512e277cb
-#=╠═╡
+# ╔═╡ 67107c4c-3961-4748-8763-4e70c0b88c56
 begin
-	fig_quadrule3 = Figure()
-	ax_quadrule3 = Axis(fig_quadrule3[1,1], aspect=1., title=L"$ $Third quadrature rule", titlesize=18, limits=(0.,1.,0.,1.))
-	markersize_quadrule3 = 20sqrt.(train_wts3/maximum(train_wts3))
-	scatter!(train_pts3, markersize=markersize_quadrule3, color=train_wts3)
-	save(img_prefix*"quadrule3_$(now()).pdf", fig_quadrule3)
-	fig_quadrule3
-end
-  ╠═╡ =#
-
-# ╔═╡ fdb29cf6-5c2e-4967-938c-9a330c48d68d
-#=╠═╡
-begin
-	maxOrder3 = 10
-	trimap3 = res3 = nothing
-	serialize_prefix3 = img_prefix*"serial/3/"
-	if use_serialized
-		trimap3 = deserialize_map(dim, serialize_prefix3)
-	else
-		trimap3, res3 = TrainTransport_ML(maxOrder3, train_pts3, train_wts3, trimap2_comp, maxiters=500, L2_penalty=order->1e-2*(order-1), serialize_prefix=serialize_prefix3, solver=Optimisers.NAdam(0.01), quadPts=16)
+	tol3 = 1e-3
+	function integral_fcn3_adapt(x)
+		eval_x = integral_fcn3(x)
+		eval_dict3[x] = eval_x
+		(eval_x-qmc_est3)^2
 	end
-	trimap3_comp = ComposedMap([trimap3, trimap2, trimap1])
+	mset3 = MultiIndexing.CreateTotalOrder(dim, 3)
+	asg3 = AdaptiveSparseGrid(mset3, leja01_open_nested, tol=tol3)
+	result3, eval_dict3_adapt, final_pts3_ref_adapt, final_wts3_ref_adapt = adaptiveIntegrate!(asg3, integral_fcn3_adapt, verbose=true)
+	final_pts3_ref = hcat(final_pts3_ref_adapt, pts3_qmc)
+	final_wts3_ref = vcat(length(final_wts3_ref_adapt)*final_wts3_ref_adapt, ones(N_qmc3))
+	@info "" length(eval_dict3)
 end
-  ╠═╡ =#
 
-# ╔═╡ 8a010bbf-deed-4a50-be77-14483e6e9e8c
-#=╠═╡
-Evaluate(trimap2_comp, [0.5;0.5;;])[:], Evaluate(trimap1, Evaluate(trimap2, [0.5;0.5;;]))[:]
-  ╠═╡ =#
-
-# ╔═╡ 899caaf0-c082-4020-8b08-7f919d3f6482
-#=╠═╡
+# ╔═╡ 00e35325-615b-4cae-863a-df586ab2d969
 begin
-	fig_contour3 = Figure(size=(1200,400))
-	ax_contour_pullback3 = Axis(fig_contour3[1,1], title= L"Pullback density $S^\sharp_3S^\sharp_2S^\sharp_1\eta$")
+	wts3_adapt = [eval_dict3[final_pts3_ref[:,j]]*final_wts3_ref[j] for j in eachindex(final_wts3_ref)]
+	wts3_adapt /= sum(wts3_adapt)
+	pts3_adapt = Inverse(trimap2_comp, zeros(0,size(final_pts3_ref,2)), final_pts3_ref)
+	keep_wts3 = (wts3_adapt .!= 0.) #.& (abs.(wts3_adapt) .< 10/length(wts3_adapt))
+	wts3_adapt = wts3_adapt[keep_wts3]
+	pts3_adapt = pts3_adapt[:, keep_wts3]
+	@info "We keep $(length(wts3_adapt)) quadrature points"
+end
+
+# ╔═╡ 55d38112-27ae-49c6-9728-d19b9e856411
+begin
+	fig_quad3 = Figure(size=(800,800))
+	ax_quad3 = Axis(fig_quad3[1,1], title=L"Quadrature rule, level $3$", aspect=1., titlesize=18, limits=(-0.05,1.05,-0.05,1.05))
+	pts3_markersize = 30sqrt.(abs.(wts3_adapt)/maximum(abs.(wts3_adapt)))
+	scatter!(pts3_adapt, color=wts3_adapt, markersize=pts3_markersize)
+	Colorbar(fig_quad3[1,2], colorrange=extrema(wts3_adapt))
+	saveFigure("quad3", fig_quad3)
+	fig_quad3
+end
+
+# ╔═╡ 91510436-b538-4609-a7e3-ab1c3ad3e254
+begin
+	total_order_3 = 7
+	serialize_prefix_3 = joinpath(img_prefix, "serial/3/")
+	if !use_serialized
+		trimap3 = Utils.deserialize_map(dim, serialize_prefix_3)
+	else
+		trimap3,_ = Utils.TrainTransport_UniformPullbackRef(total_order_3, pts3_adapt, wts3_adapt, trimap2_comp, maxiters=200, solver=Utils.AdaBelief(), L2_penalty=order->1e-3, serialize_prefix=serialize_prefix_3)
+	end
+end
+
+# ╔═╡ 6f2a4681-ce18-4f4e-9176-82d70a2e1f1f
+begin
+	trimap3_comp = ComposedMap([trimap3, trimap2, trimap1, trimap0])
+	pullback_trimap3 = Utils.PullbackDistribution(trimap3_comp, ref_distribution)
+	md"Now we create $\overline{S}_3 = \overline{S}_2\circ S_3$"
+end
+
+# ╔═╡ 813cd038-e8b4-4006-a54f-5d41da7439cc
+begin
+	fig_contour3 = Figure(size=(800,400))
+	ax_contour_pullback3 = Axis(fig_contour3[1,1], title= L"Pullback density $S^\sharp_3\eta$")
 	ax_contour_true3 = Axis(fig_contour3[1,2], title=L"True density $\pi_3(\theta_x,\theta_y)$")
-	ax_ratio3 = Axis(fig_contour3[1,3], title=L"Ratio $\pi_1(\theta_x,\theta_y)/S^\sharp_3S^\sharp_2S^\sharp_1\eta$")
-	pullback_trimap3 = PullbackDistribution(trimap3_comp, reference_dist)
-	pullback_pdf3 = zeros(size(grid_2d,2))
-	Distributions.pdf!(pullback_pdf3, pullback_trimap3, grid_2d)
-	pullback_pdf3 = reshape(pullback_pdf3, length(grid_1d),:)[2:end-1,2:end-1]
-	# pullback_pdf3[:,end] .= 1.	
-	# pullback_pdf3[1,1] = 1.
-	# pullback_pdf3[end,:] .= 0.
-	# pullback_pdf3[:,end] .= 0.
-	# pullback_pdf3[:,1] .= 0.
-	grid_1d_3 = grid_1d[2:end-1]
-	LL3 = reshape(likelihood_evals[3], length(grid_1d),:)[2:end-1,2:end-1]
-	heatmap!(ax_contour_pullback3, grid_1d_3, grid_1d_3, pullback_pdf3)
-	heatmap!(ax_contour_true3, grid_1d_3, grid_1d_3, LL3)
-	heatmap!(ax_ratio3, grid_1d_3, grid_1d_3, log.(LL3./pullback_pdf3))
-	save(img_prefix*"pullback3_$(now()).pdf", fig_contour3)
+	pullback_logpdf3 = zeros(size(grid_2d,2))
+	Distributions.pdf!(pullback_logpdf3, pullback_trimap3, grid_2d)
+	pullback_logpdf3 = reshape(pullback_logpdf3, length(grid_1d),:)
+	offset3 = 0
+	heatmap!(ax_contour_pullback3, grid_1d[1+offset3:end-offset3], grid_1d[1+offset3:end-offset3], exp.(pullback_logpdf2)[1+offset3:end-offset3,1+offset3:end-offset3])
+	heatmap!(ax_contour_true3, grid_1d, grid_1d, reshape(likelihood_evals[4], length(grid_1d),:))
+	saveFigure("pullback3", fig_contour3)
 	fig_contour3
 end
-  ╠═╡ =#
 
-# ╔═╡ 2fb6c2be-3b53-4e98-afb4-c3f9317dde7e
-#=╠═╡
+# ╔═╡ 204f2020-abe5-41df-80bd-9a1bc64804c3
+pullback_samps3 = Inverse(trimap3_comp, zeros(0, 5000), rand(rng, dim, 5000))
+
+# ╔═╡ b30e96af-c8ba-4330-b115-25cd8a053845
 begin
-	eval_pullback3 = nothing
-	eval_pullback3_fname = img_prefix*"serial/3/pullback_samps.jld2"
-	if use_serialized
-		@load eval_pullback3_fname eval_pullback3
-	else
-		eval_pullback3 = Inverse(trimap3_comp, zeros(0,3000), rand(rng, 2, 3000))
-		@save eval_pullback3_fname eval_pullback3
-	end
-	fig_pullback3,_,_ = scatter(eval_pullback3, color=(:blue,0.25), markersize=18, axis=(;limits=(0.,1.,0.,1.), aspect=1., title=L"$ $Pullback samples"))
-	save(img_prefix*"pullback_samps3_$(now()).pdf", fig_pullback3)
-	fig_pullback3
+	fig_pullback3_samps,_,_ = scatter(pullback_samps3, color=(:black, 0.2), markersize=15, axis=(;aspect=1., title=L"Samples from $\overline{S}_3^\sharp\eta$", titlesize=18, limits=(0.,1.,0.,1.)), figure=(;size=(500,500)))
+	saveFigure("pullback3_samps", fig_pullback3_samps)
+	fig_pullback3_samps
 end
-  ╠═╡ =#
 
-# ╔═╡ 129fb4ff-a3c7-400c-bafb-3efe05ba41f6
-#=╠═╡
+# ╔═╡ 0e0c1542-cb8c-44eb-904b-8dd5c70f6ef3
 begin
-	N_samps4 = 13^2
-	Random.seed!(rng,28402)
-	# Setup training points and weights
-	train_pts4_prior, train_wts4_prior = GetTrainingPoints(:quad, N_samps4, dim; rng)
-	N_samps4 = length(train_wts4_prior)
-	train_pts4_first = Inverse(trimap3_comp, zeros(0,N_samps4), train_pts4_prior)
-	
-	obs_samps4 = nothing
-	obs_samps4_fname = img_prefix*"serial/4/obs_samps.jld2"
-	if use_serialized
-		@load obs_samps4_fname obs_samps4
-	else
-		obs_samps4 = Vector{Float64}(undef, N_samps4)
-		@progress for j in axes(train_pts4_first,2)
-			obs_samps4[j] = observe(obs_interface, train_pts4_first[:,j])
-		end
-		@save obs_samps4_fname obs_samps4
-	end
-	pullback_train_pts4 = Vector{Float64}(undef, N_samps4)
-	Distributions.logpdf!(pullback_train_pts4, pullback_trimap3, train_pts4_first)
-	train_log_wts4_first = -obs_samps4/obs_vars[4] - pullback_train_pts4 .+ log.(train_wts4_prior)
-	train_wts4_first = exp.(train_log_wts4_first .- log(sum(exp, train_log_wts4_first)))
-	keep_wts4 = train_wts4_first .> 1e-5
-	train_wts4 = train_wts4_first[keep_wts4]
-	train_pts4 = train_pts4_first[:,keep_wts4]
+	num_evals = length.([eval_dict0, eval_dict1, eval_dict2, eval_dict3])
+	num_evals_cumulative = cumsum(num_evals)
+	num_evals_qmc = cumsum([N_qmc0, N_qmc1, N_qmc2, N_qmc3])
+	fig_viz_evals = Figure()
+	cols = Makie.wong_colors()
+	ax_viz_evals = Axis(fig_viz_evals[1,1], title=L"$ $Visualizing evaluation count", titlesize=18, xlabel=L"$ $Iteration", ylabel=L"$ $Total evals", limits=(0.,3.,0.,600))
+	lines!(0:3, num_evals_cumulative, linewidth=3, label=L"$ $Total Cumulative evals", color=cols[1])
+	band!(0:3, zeros(4), num_evals_cumulative, color=cols[1])
+	lines!(0:3, num_evals_qmc, linewidth=3, label=L"$ $QMC Cumulative evals", color=cols[2])
+	band!(0:3, zeros(4), num_evals_qmc, color=cols[2])
+	axislegend(position=:lt)
+	saveFigure("viz_eval_count", fig_viz_evals)
+	fig_viz_evals
 end
-  ╠═╡ =#
 
-# ╔═╡ 690222fb-b324-4f56-8e85-899cd9831fa2
-#=╠═╡
+# ╔═╡ 93496fdb-329f-4aed-910d-9e25e192a308
 begin
-	fig_quadrule4 = Figure()
-	ax_quadrule4 = Axis(fig_quadrule4[1,1], aspect=1., title=L"$ $Fourth quadrature rule", titlesize=18, limits=(0.,1.,0.,1.))
-	markersize_quadrule4 = 20sqrt.(train_wts4/maximum(train_wts4))
-	scatter!(train_pts4, markersize=markersize_quadrule4, color=train_wts4)
-	save(img_prefix*"quadrule4_$(now()).pdf", fig_quadrule4)
-	fig_quadrule4
+	num_evals_total = sum(num_evals)
+	md"### We use a total of $(num_evals_total) function evaluations"
 end
-  ╠═╡ =#
-
-# ╔═╡ 4ff0deb8-8896-46ee-b2da-5c164ec23c5e
-#=╠═╡
-begin
-	maxOrder4 = 6
-	trimap4 = res4 = nothing
-	serialize_prefix4 = img_prefix*"serial/4/"
-	if use_serialized
-		trimap4 = deserialize_map(dim, serialize_prefix3)
-	else
-		trimap4, res4 = TrainTransport_ML(maxOrder4, train_pts4, train_wts4, trimap3_comp, maxiters=100, L2_penalty=order->1e-2*(order-1), serialize_prefix=serialize_prefix4, solver=Optimisers.NAdam(0.1), quadPts=16)
-	end
-	trimap4_comp = ComposedMap([trimap4, trimap3, trimap2, trimap1])
-end
-  ╠═╡ =#
-
-# ╔═╡ c8dd008b-399c-4b8c-bc56-895d7e675b12
-#=╠═╡
-begin
-	fig_contour4 = Figure(size=(1200,400))
-	ax_contour_pullback4 = Axis(fig_contour4[1,1], title= L"Pullback density $S^\sharp_4S^\sharp_3S^\sharp_2S^\sharp_1\eta$")
-	ax_contour_true4 = Axis(fig_contour4[1,2], title=L"True density $\pi_4(\theta_x,\theta_y)$")
-	ax_ratio4 = Axis(fig_contour4[1,3], title=L"Ratio $\pi_4(\theta_x,\theta_y)/S^\sharp_4S^\sharp_3S^\sharp_2S^\sharp_1\eta$")
-	pullback_trimap4 = PullbackDistribution(trimap4_comp, reference_dist)
-	pullback_pdf4 = zeros(size(grid_2d,2))
-	Distributions.pdf!(pullback_pdf4, pullback_trimap4, grid_2d)
-	pullback_pdf4 = reshape(pullback_pdf4, length(grid_1d),:)[2:end-1,2:end-1]
-	# pullback_pdf4[:,end] .= 1.	
-	# pullback_pdf4[1,1] = 1.
-	# pullback_pdf4[end,:] .= 0.
-	# pullback_pdf4[:,end] .= 0.
-	# pullback_pdf4[:,1] .= 0.
-	# grid_1d_4 = grid_1d[2:end-1]
-	LL4 = reshape(likelihood_evals[4], length(grid_1d),:)[2:end-1,2:end-1]
-	heatmap!(ax_contour_pullback4, grid_1d_3, grid_1d_3, pullback_pdf4)
-	heatmap!(ax_contour_true4, grid_1d_3, grid_1d_3, LL4)
-	heatmap!(ax_ratio4, grid_1d_3, grid_1d_3, log.(LL4./pullback_pdf4))
-	save(img_prefix*"pullback4_$(now()).pdf", fig_contour4)
-	fig_contour4
-end
-  ╠═╡ =#
-
-# ╔═╡ fcbd65d3-047d-4716-a511-df4de22302e6
-#=╠═╡
-begin
-	eval_pullback4 = nothing
-	eval_pullback4_fname = img_prefix*"serial/4/pullback_samps.jld2"
-	if use_serialized
-		@load eval_pullback4_fname eval_pullback4
-	else
-		eval_pullback4 = Inverse(trimap4_comp, zeros(0,3000), rand(rng, 2, 3000))
-		@save eval_pullback4_fname eval_pullback4
-	end
-	fig_pullback4,_,_ = scatter(eval_pullback4, color=(:blue,0.25), markersize=18, axis=(;limits=(0.,1.,0.,1.), aspect=1., title=L"$ $Pullback samples, level 4"))
-	save(img_prefix*"pullback_samps4_$(now()).pdf", fig_pullback3)
-	fig_pullback4
-end
-  ╠═╡ =#
-
-# ╔═╡ 2765454f-8b90-4f94-941a-b118e5852a9d
-#=╠═╡
-mean(eval_pullback4,dims=2)
-  ╠═╡ =#
 
 # ╔═╡ Cell order:
 # ╠═87b364a6-42e5-11ef-2c20-0908d93340b4
@@ -587,28 +530,40 @@ mean(eval_pullback4,dims=2)
 # ╠═1f51d7be-c753-4e82-b16f-192640a3e42b
 # ╠═80a21c45-8c80-4588-bd3a-e305a41e3efe
 # ╠═4a692257-2328-43d2-9604-cf888e1deabd
-# ╠═a8ba4228-0f81-4edb-86a9-cc84b77057f3
-# ╠═f181913a-51df-4a79-a95f-677089dd955a
-# ╟─48b3eccd-d151-4071-86cd-8c7bb4bf6103
-# ╠═c4b01ac0-eefb-458e-826b-88104c1e13c1
-# ╠═78f8aed1-a565-4202-aedb-960ff98f35ad
-# ╠═2c1eef99-496b-4917-99df-a9cdae61dd3d
-# ╠═9e3a18ab-2102-429c-b32e-5360a055d140
-# ╠═d431f0ce-ddf0-4059-8015-f6406d4bd957
-# ╠═112404ac-cc3d-44c7-a9fe-775fab993543
-# ╠═d173c21d-ffd2-4f3f-8c3c-60de95e424d9
-# ╟─43a1612c-94ab-4ed3-9f98-2195ae387316
-# ╠═c081db9b-755a-4695-a128-28cb7689bd74
-# ╠═599edaa7-a913-45b1-b811-4ee51e4989cb
-# ╠═f5c4189d-38b8-4d4a-866e-083ff81b40c6
-# ╟─f860bd67-2ee3-4168-8bc2-7f3512e277cb
-# ╠═fdb29cf6-5c2e-4967-938c-9a330c48d68d
-# ╠═8a010bbf-deed-4a50-be77-14483e6e9e8c
-# ╠═899caaf0-c082-4020-8b08-7f919d3f6482
-# ╠═2fb6c2be-3b53-4e98-afb4-c3f9317dde7e
-# ╠═129fb4ff-a3c7-400c-bafb-3efe05ba41f6
-# ╠═690222fb-b324-4f56-8e85-899cd9831fa2
-# ╠═4ff0deb8-8896-46ee-b2da-5c164ec23c5e
-# ╠═c8dd008b-399c-4b8c-bc56-895d7e675b12
-# ╠═fcbd65d3-047d-4716-a511-df4de22302e6
-# ╠═2765454f-8b90-4f94-941a-b118e5852a9d
+# ╟─a8ba4228-0f81-4edb-86a9-cc84b77057f3
+# ╠═8d7a32a9-3643-45b6-9d12-f293881991fd
+# ╠═ad1dea55-09bd-4e98-8204-c2362f69b931
+# ╠═d20767f7-4c34-4310-97ce-ea7e05bf7afc
+# ╠═eb76f011-8473-4a2a-a7c3-ab0e5a9eb8a2
+# ╟─791b5f64-a7a2-4ed4-a1fc-886ad6102116
+# ╠═e66ee6fc-28e1-4212-a847-81a381092158
+# ╠═57e4c0ca-d3f5-4e59-8bda-5e7812ade4de
+# ╟─bace6d97-bc37-4182-bbec-d87eda57360a
+# ╠═212f86e1-3bb0-41a1-af55-db2da6ffef3c
+# ╠═e4111b4d-ad2f-477b-9607-b5470a1f1a2a
+# ╠═a82d0f89-f4de-4fe8-aec5-ec238e55e811
+# ╠═437612bb-2175-4734-95d9-b1c43af98075
+# ╟─b0eb5bc6-1995-4299-a3c5-fc77e1724eb6
+# ╠═5fef6d35-8166-4efa-9f17-9ff6445f8784
+# ╠═15184ec6-5fe9-42e2-b9b9-5fe4139108cc
+# ╠═c59c71b3-eaab-441c-adeb-b15b76d0ed02
+# ╠═85208d54-555a-46ef-833c-240c47c182a9
+# ╠═31b3f909-9f13-4a3d-8895-b605419f8562
+# ╠═d9152505-63ab-4099-9564-695767497e5e
+# ╟─7dec0f14-0506-475f-9f37-9b88da45d2ab
+# ╠═93c6a882-0f6f-4aaa-a8d3-b66c8d924bc0
+# ╠═cdfe3be8-d57a-4a61-a214-2ca4e760d80a
+# ╠═ed31b76c-4603-4ae5-9df6-477c14ee037a
+# ╠═e3ed6d0c-ff1f-44c4-9405-d61d4f17d78c
+# ╠═b0725333-cf97-4217-a21f-03f122816585
+# ╠═c2a4f1d1-0158-4b58-86cf-f426d98dc526
+# ╠═67107c4c-3961-4748-8763-4e70c0b88c56
+# ╠═00e35325-615b-4cae-863a-df586ab2d969
+# ╟─55d38112-27ae-49c6-9728-d19b9e856411
+# ╠═91510436-b538-4609-a7e3-ab1c3ad3e254
+# ╠═6f2a4681-ce18-4f4e-9176-82d70a2e1f1f
+# ╟─813cd038-e8b4-4006-a54f-5d41da7439cc
+# ╠═204f2020-abe5-41df-80bd-9a1bc64804c3
+# ╠═b30e96af-c8ba-4330-b115-25cd8a053845
+# ╠═0e0c1542-cb8c-44eb-904b-8dd5c70f6ef3
+# ╠═93496fdb-329f-4aed-910d-9e25e192a308

@@ -106,14 +106,14 @@ end
 begin
 	dens_2 = exp.(-(fine_grid_obs[2] .- minimum(fine_grid_obs[2]))/(2*obs_noise_var))
 	marginals_1d_evals_2, marginals_2d_evals_2 = Utils.get_all_marginal_densities(dens_2)
-	density_plot_2 = Utils.CreateMarginalDensityPlot(dim, fine_grid, marginals_1d_evals_2, marginals_2d_evals_2, "density_evals_2", img_prefix, title=L"True likelihood $\pi_1$", hidedecorations=true)
+	density_plot_2 = Utils.CreateMarginalDensityPlot(dim, fine_grid, marginals_1d_evals_2, marginals_2d_evals_2, "density_evals_1", img_prefix, title=L"True likelihood $\pi_1$", hidedecorations=true)
 end
 
 # ╔═╡ c59883e5-aefd-464c-af01-5742c0210ad1
 begin
 	dens_3 = exp.(-(fine_grid_obs[3] .- minimum(fine_grid_obs[3]))/(2*obs_noise_var))
 	marginals_1d_evals_3, marginals_2d_evals_3 = Utils.get_all_marginal_densities(dens_3)
-	density_plot_3 = Utils.CreateMarginalDensityPlot(dim, fine_grid, marginals_1d_evals_3, marginals_2d_evals_3, "density_evals_3", img_prefix, title=L"True likelihood $\pi_2$", hidedecorations=true)
+	density_plot_3 = Utils.CreateMarginalDensityPlot(dim, fine_grid, marginals_1d_evals_3, marginals_2d_evals_3, "density_evals_2", img_prefix, title=L"True likelihood $\pi_2$", hidedecorations=true)
 end
 
 # ╔═╡ efb3c6b1-e055-4ed7-8d8f-66fc934be845
