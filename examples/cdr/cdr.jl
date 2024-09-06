@@ -14,8 +14,8 @@ end
 # ╔═╡ 5d8d3bf4-aaef-491c-8575-ca3755d5d020
 using MrHyDE, MParT, Distributions, CairoMakie, Statistics, Random, Dates, LinearAlgebra, PlutoUI, JLD2, SparseQuadrature, ProgressLogging; import MultiIndexing
 
-# ╔═╡ 9d999f36-a5f4-4d87-92a1-4604a8f0f77e
-using StaticArrays; using MultivariateExpansions: LegendrePolynomial; import MultivariateExpansions
+# ╔═╡ c010ae91-f86e-44f5-a53f-ddb8336de5bb
+using OptimizationOptimJL
 
 # ╔═╡ 3dee34b6-7e91-4223-bfad-6125c88212ae
 begin
@@ -136,7 +136,7 @@ end
 # ╔═╡ 577a7e13-d11c-459a-a1d0-35e2458684d9
 use_QMC=false
 
-# ╔═╡ b7df8946-220f-4be2-a5a0-b40ccf1cd30b
+# ╔═╡ 7eb811e6-0321-4ba2-b9b9-c4d32fce7d5e
 begin
 	"Create nested leja rule on [0,1] without zero weights"
 	function leja01_closed_nested_new(level)
@@ -147,69 +147,73 @@ begin
 	function leja01_open_nested_new(level)
 		leja01_open(level+1+(level>0)*4)
 	end
-	"""
-		leja01_closed_new_exactness_map(midx)
-	Simple mapping for leja01_closed_nested_new to map from quadrature multi-index `midx` to the total-order polynomial it approximates quadrature on
-	"""
-	function leja01_closed_new_exactness_map(midx)
-		midx + (midx .> 0) + (midx .> 1)
-	end
-	"""
-		create_tensor_product_mset(midx)
-	Creates a set of multi-indices that enumerates every multi-index α satisfying 0 <= α[j] <= midx[j]
-	"""
-	function create_tensor_product_mset(midx::SVector{d,Int}) where {d}
-		iter_space = CartesianIndices(ntuple(j->0:midx[j], d))
-		mset = Vector{SVector{d,Int}}(undef, length(iter_space))
-		for (j,idx) in enumerate(iter_space)
-			mset[j] = SVector{d,Int}(Tuple(idx))
-		end
-		mset
-	end
-	"""
-		backfill_mset(frontier_midxs)
-	Given a list of multi-indices `frontier_midxs`, create a multi-index set where the reduced frontier is exactly the input to this function
-	"""
-	function backfill_mset(frontier_midxs::Vector{SVector{d,Int}}) where {d}
-		mset = Set{SVector{d,Int}}()
-		for midx in frontier_midxs
-			tpm = create_tensor_product_mset(midx)
-			push!.((mset,), tpm)
-		end
-		collect(mset)
-	end
-	
-	struct MVE_1{d,I,B}
-		fmset::MultiIndexing.FixedMultiIndexSet{d,I}
-		basis::B
-		coeffs::Vector{Float64}
-	end
-	MVE = MVE_1
-	function (mve::MVE{d})(pts::AbstractMatrix) where {d}
-		@assert size(pts,2) == d "Expected input to have $d columns"
-		univariate_evals = MultivariateExpansions.Evaluate(Tuple(mve.fmset.max_orders), mve.basis, pts)
-		mve_basis_evals = MultivariateExpansions.Evaluate(mve.fmset, univariate_evals)
-		mve_basis_evals'mve.coeffs
-	end
+end
 
-	"""
-		LegendreInterpolant_LejaQuad(mset, pts, evals)
-	Create Legendre interpolant of some function `f` satisfying `f(pts[j,:]) = evals[j]`, where `mset` is the multi-index set representing the `pts`, coming from adaptive sparse quadrature with `leja01_closed_new`
-	"""
-	function LegendreInterpolant_LejaQuad(mset::MultiIndexing.MultiIndexSet{d}, pts::AbstractMatrix, evals::AbstractVector) where {d}
-		@assert size(pts,1) == length(evals) && size(pts,2) == d "Expected pts to be of size (num_evals, dim) = ($(length(evals)),$d)"
-		frontier_midxs = mset[MultiIndexing.findReducedFrontier(mset)]
-		mset_interp_rf = leja01_closed_new_exactness_map.(frontier_midxs)
-		mset_interp = MultiIndexing.MultiIndexSet(backfill_mset(mset_interp_rf))
-		max_degree = Tuple(mset_interp.maxDegrees)
-		fmset_interp = MultiIndexing.FixedMultiIndexSet(mset_interp)
-		mve_basis = MultivariateExpansions.MultivariateBasis(ntuple(_->LegendrePolynomial(),d)...)
-		univariate_evals = MultivariateExpansions.Evaluate(max_degree, mve_basis, pts)
-		fmset_interp_evals = MultivariateExpansions.Evaluate(fmset_interp, univariate_evals)
-		interp_coeffs = (fmset_interp_evals')\evals
-		MVE(fmset_interp, mve_basis, interp_coeffs)
-	end
-end;
+# ╔═╡ b7df8946-220f-4be2-a5a0-b40ccf1cd30b
+# begin
+# 	"""
+# 		leja01_closed_new_exactness_map(midx)
+# 	Simple mapping for leja01_closed_nested_new to map from quadrature multi-index `midx` to the total-order polynomial it approximates quadrature on
+# 	"""
+# 	function leja01_closed_new_exactness_map(midx)
+# 		midx + (midx .> 0) + (midx .> 1)
+# 	end
+# 	"""
+# 		create_tensor_product_mset(midx)
+# 	Creates a set of multi-indices that enumerates every multi-index α satisfying 0 <= α[j] <= midx[j]
+# 	"""
+# 	function create_tensor_product_mset(midx::SVector{d,Int}) where {d}
+# 		iter_space = CartesianIndices(ntuple(j->0:midx[j], d))
+# 		mset = Vector{SVector{d,Int}}(undef, length(iter_space))
+# 		for (j,idx) in enumerate(iter_space)
+# 			mset[j] = SVector{d,Int}(Tuple(idx))
+# 		end
+# 		mset
+# 	end
+# 	"""
+# 		backfill_mset(frontier_midxs)
+# 	Given a list of multi-indices `frontier_midxs`, create a multi-index set where the reduced frontier is exactly the input to this function
+# 	"""
+# 	function backfill_mset(frontier_midxs::Vector{SVector{d,Int}}) where {d}
+# 		mset = Set{SVector{d,Int}}()
+# 		for midx in frontier_midxs
+# 			tpm = create_tensor_product_mset(midx)
+# 			push!.((mset,), tpm)
+# 		end
+# 		collect(mset)
+# 	end
+	
+# 	struct MVE_1{d,I,B}
+# 		fmset::MultiIndexing.FixedMultiIndexSet{d,I}
+# 		basis::B
+# 		coeffs::Vector{Float64}
+# 	end
+# 	MVE = MVE_1
+# 	function (mve::MVE{d})(pts::AbstractMatrix) where {d}
+# 		@assert size(pts,2) == d "Expected input to have $d columns"
+# 		univariate_evals = MultivariateExpansions.Evaluate(Tuple(mve.fmset.max_orders), mve.basis, pts)
+# 		mve_basis_evals = MultivariateExpansions.Evaluate(mve.fmset, univariate_evals)
+# 		mve_basis_evals'mve.coeffs
+# 	end
+
+# 	"""
+# 		LegendreInterpolant_LejaQuad(mset, pts, evals)
+# 	Create Legendre interpolant of some function `f` satisfying `f(pts[j,:]) = evals[j]`, where `mset` is the multi-index set representing the `pts`, coming from adaptive sparse quadrature with `leja01_closed_new`
+# 	"""
+# 	function LegendreInterpolant_LejaQuad(mset::MultiIndexing.MultiIndexSet{d}, pts::AbstractMatrix, evals::AbstractVector) where {d}
+# 		@assert size(pts,1) == length(evals) && size(pts,2) == d "Expected pts to be of size (num_evals, dim) = ($(length(evals)),$d)"
+# 		frontier_midxs = mset[MultiIndexing.findReducedFrontier(mset)]
+# 		mset_interp_rf = leja01_closed_new_exactness_map.(frontier_midxs)
+# 		mset_interp = MultiIndexing.MultiIndexSet(backfill_mset(mset_interp_rf))
+# 		max_degree = Tuple(mset_interp.maxDegrees)
+# 		fmset_interp = MultiIndexing.FixedMultiIndexSet(mset_interp)
+# 		mve_basis = MultivariateExpansions.MultivariateBasis(ntuple(_->LegendrePolynomial(),d)...)
+# 		univariate_evals = MultivariateExpansions.Evaluate(max_degree, mve_basis, pts)
+# 		fmset_interp_evals = MultivariateExpansions.Evaluate(fmset_interp, univariate_evals)
+# 		interp_coeffs = (fmset_interp_evals')\evals
+# 		MVE(fmset_interp, mve_basis, interp_coeffs)
+# 	end
+# end;
 
 # ╔═╡ 05c10208-3d6e-45cc-a017-021953e9322f
 function control_variate_quadrature(rng::AbstractRNG, dim::Int, log_density, N_MC::Int, N_QMC::Int, quad_tol::Float64;
@@ -274,6 +278,7 @@ end;
 begin
 	temper_beta0=0.05
 	tol0 = 1e-2
+	N_quad0 = 200#typemax(Int)
 end
 
 # ╔═╡ d0921384-1ee5-4f0c-9c2e-387a1f5a1292
@@ -281,7 +286,6 @@ begin
 	function integral_fcn0(x)
 		exp(-temper_beta0*observe(obs_interfaces[1], collect(x))/(2obs_noise_var))
 	end
-	N_quad0 = typemax(Int)
 	
 	if use_QMC
 		N_qmc0 = 50
@@ -318,13 +322,13 @@ begin
 end;
 
 # ╔═╡ 906d71a0-9554-4062-809d-5254346f6b0a
-begin
-	true_evals0 = [eval_dict0[pt] for pt in eachcol(final_pts0)]
-	mve_interp = LegendreInterpolant_LejaQuad(mset0, final_pts0', true_evals0)
-	interp0_evals_test = mve_interp(final_pts0')
-	@info "Error in evaluations" norm(interp0_evals_test - true_evals0)/norm(true_evals0)
-	@info "Error in quadrature" abs((interp0_evals_test'final_wts0 - result0)/result0)
-end
+# begin
+# 	true_evals0 = [eval_dict0[pt] for pt in eachcol(final_pts0)]
+# 	mve_interp = LegendreInterpolant_LejaQuad(mset0, final_pts0', true_evals0)
+# 	interp0_evals_test = mve_interp(final_pts0')
+# 	@info "Error in evaluations" norm(interp0_evals_test - true_evals0)/norm(true_evals0)
+# 	@info "Error in quadrature" abs((interp0_evals_test'final_wts0 - result0)/result0)
+# end
 
 # ╔═╡ 15bd5763-27be-4898-a3e1-45438db8f2fd
 # ╠═╡ disabled = true
@@ -366,12 +370,12 @@ end
 
 # ╔═╡ 2999ce0e-8cf6-481e-8f6d-f26900d6633e
 begin
-	total_order_0 = 4
+	total_order_0 = 5
 	serialize_prefix_0 = joinpath(serial_prefix, "0/")
 	if use_serialized
 		trimap0 = Utils.deserialize_map(dim, serialize_prefix_0)
 	else
-		trimap0,_ = Utils.TrainTransport_UniformRef(total_order_0, pts0_adapt, wts0_adapt, maxiters=100, solver=Utils.AdaBelief(), L2_penalty=Returns(0.), serialize_prefix=serialize_prefix_0)
+		trimap0,_ = Utils.TrainTransport_UniformRef(total_order_0, pts0_adapt, wts0_adapt, maxiters=100, solver=Utils.AdaBelief(), L2_penalty=Returns(1e-3), serialize_prefix=serialize_prefix_0)
 	end
 end
 
@@ -406,13 +410,12 @@ end
 # ╔═╡ cde4d710-0cee-4ee6-a865-d68cd4fb3af9
 begin
 	temper_beta1 = 0.15
-	tol1 = 5e-2
+	tol1 = 1e-2
+	N_quad1 = 200 #typemax(Int)
 end
 
 # ╔═╡ 329be179-8f0f-4598-acfc-a9f8b73a762d
 begin
-	N_quad1 = typemax(Int)
-	
 	function integral_fcn1(x)
 		prefix = zeros(0,1)
 		x_mat = collect(reshape(x, :, 1))
@@ -545,11 +548,14 @@ end
 
 # ╔═╡ c527878d-75e0-4a4b-beec-80818c0696d6
 begin
-	tol2 = 5e-2
+	tol2 = 1e-2
 	temper_beta2 = 0.4
+	N_quad2 = 200 #typemax(Int)
 end
 
 # ╔═╡ 7b149471-72dd-45ef-a59c-7ef80552d52d
+# ╠═╡ disabled = true
+#=╠═╡
 begin
 	# rng2 = Xoshiro(47295472)
 	# function log_integrand2(x)
@@ -564,10 +570,10 @@ begin
 	# pts2_ref, wts2 = control_variate_quadrature(rng2, dim, log_integrand2, 100, 50, tol1, mset=MultiIndexing.CreateTotalOrder(dim, 3))
 	# pts2 = Inverse(trimap1_comp, zeros(0,length(wts2)), pts2_ref)
 end
+  ╠═╡ =#
 
 # ╔═╡ d493b869-0eaf-4976-a53e-7b6b3cd6fb0c
 begin
-	N_quad2 = typemax(Int)
 	function integral_fcn2(x)
 		prefix = zeros(0,1)
 		x_mat = collect(reshape(x, :, 1))
@@ -636,12 +642,12 @@ end
 
 # ╔═╡ 8c84c3df-4bad-4eb9-9222-fabf01de847c
 begin
-	total_order_2 = 2
+	total_order_2 = 4
 	serialize_prefix_2 = joinpath(img_prefix, "serial/2/")
-	if use_serialized
+	if !use_serialized
 		trimap2 = Utils.deserialize_map(dim, serialize_prefix_2)
 	else
-		trimap2,_ = Utils.TrainTransport_UniformPullbackRef(total_order_2, pts2_adapt, wts2_adapt, trimap1_comp, maxiters=100, solver=Utils.AdaBelief(), L2_penalty=Returns(0.), serialize_prefix=serialize_prefix_2)
+		trimap2,_ = Utils.TrainTransport_UniformPullbackRef(total_order_2, pts2_adapt, wts2_adapt, trimap1_comp, maxiters=100, solver=Utils.AdaBelief(), L2_penalty=Returns(1e-5), serialize_prefix=serialize_prefix_2)
 	end
 end
 
@@ -655,7 +661,7 @@ end
 # ╔═╡ 28191a50-9a21-474a-9a90-e4dc93705749
 begin
 	pullback_logpdf2 = nothing
-	if use_serialized
+	if !use_serialized
 		pullback_logpdf2_fname = Utils.find_most_recent_files(["pullback_logpdf2"], readdir(img_prefix), "jld2")
 		@load joinpath(img_prefix,pullback_logpdf2_fname[]) pullback_logpdf2
 	else
@@ -677,11 +683,15 @@ begin
 	Utils.CreateMarginalDensityPlot(dim, fine_grid, marginals_1d_evals_2, marginals_2d_evals_2, "target_evals2", img_prefix, title=L"\pi_2", hidedecorations=true)
 end
 
-# ╔═╡ 0f389681-3005-4a76-b6fa-d6020edd6944
+# ╔═╡ 31371330-556a-4fd3-a460-7dfad1241fe6
 begin
 	tol3 = 1e-2
 	temper_beta3 = 0.6
-	N_quad3 = typemax(Int)#-1000
+	N_quad3 = 300 #typemax(Int)#-1000
+end
+
+# ╔═╡ 0f389681-3005-4a76-b6fa-d6020edd6944
+begin
 	function integral_fcn3(x)
 		prefix = zeros(0,1)
 		x_mat = collect(reshape(x, :, 1))
@@ -741,10 +751,10 @@ end
 begin
 	total_order_3 = 3
 	serialize_prefix_3 = joinpath(img_prefix, "serial/3/")
-	if use_serialized
+	if !use_serialized
 		trimap3 = Utils.deserialize_map(dim, serialize_prefix_3)
 	else
-		trimap3,_ = Utils.TrainTransport_UniformPullbackRef(total_order_3, pts3_adapt, wts3_adapt, trimap2_comp, maxiters=100, solver=Utils.AdaBelief(), L2_penalty=Returns(0.), serialize_prefix=serialize_prefix_3)
+		trimap3,_ = Utils.TrainTransport_UniformPullbackRef(total_order_3, pts3_adapt, wts3_adapt, trimap2_comp, maxiters=50, solver=Utils.AdaBelief(), L2_penalty=Returns(1e-1), serialize_prefix=serialize_prefix_3)
 	end
 end
 
@@ -758,7 +768,7 @@ end
 # ╔═╡ e257f41a-4c22-4414-9b14-71feeabd6aee
 begin
 	pullback_logpdf3 = nothing
-	if use_serialized
+	if !use_serialized
 		pullback_logpdf3_fname = Utils.find_most_recent_files(["pullback_logpdf3"], readdir(img_prefix), "jld2")
 		@load joinpath(img_prefix,pullback_logpdf3_fname[]) pullback_logpdf3
 	else
@@ -780,11 +790,15 @@ begin
 	Utils.CreateMarginalDensityPlot(dim, fine_grid, marginals_1d_evals_3, marginals_2d_evals_3, "target_evals3", img_prefix, title=L"\pi_3", hidedecorations=true)
 end
 
-# ╔═╡ 1d1f75af-5177-428f-9158-ccd36295ae04
+# ╔═╡ 9159c475-58ba-4cbb-b3c0-70f7e9fbbd7c
 begin
 	tol4 = 1e-2
 	temper_beta4 = 0.6
-	N_quad4 = typemax(Int)
+	N_quad4 = 300
+end
+
+# ╔═╡ 1d1f75af-5177-428f-9158-ccd36295ae04
+begin
 	function integral_fcn4(x)
 		prefix = zeros(0,1)
 		x_mat = collect(reshape(x, :, 1))
@@ -850,7 +864,7 @@ begin
 	if !use_serialized
 		trimap4 = Utils.deserialize_map(dim, serialize_prefix_4)
 	else
-		trimap4,_ = Utils.TrainTransport_UniformPullbackRef(total_order_4, pts4_adapt, wts4_adapt, trimap3_comp, maxiters=100, solver=Utils.AdaBelief(), L2_penalty=Returns(1e-5), serialize_prefix=serialize_prefix_4)
+		trimap4,_ = Utils.TrainTransport_UniformPullbackRef(total_order_4, pts4_adapt, wts4_adapt, trimap3_comp, maxiters=50, solver=Utils.AdaBelief(), L2_penalty=Returns(1e-1), serialize_prefix=serialize_prefix_4)
 	end
 end
 
@@ -947,12 +961,12 @@ end
 
 # ╔═╡ 236f423d-ca42-4069-afaf-9c8ed50b0a46
 begin
-	total_order_5 = 3
+	total_order_5 = 2
 	serialize_prefix_5 = joinpath(img_prefix, "serial/5/")
 	if !use_serialized
 		trimap5 = Utils.deserialize_map(dim, serialize_prefix_5)
 	else
-		trimap5,_ = Utils.TrainTransport_UniformPullbackRef(total_order_5, pts5_adapt, wts5_adapt, trimap4_comp, maxiters=100, solver=Utils.AdaBelief(), L2_penalty=Returns(1e-3), serialize_prefix=serialize_prefix_5)
+		trimap5,_ = Utils.TrainTransport_UniformPullbackRef(total_order_5, pts5_adapt, wts5_adapt, trimap4_comp, maxiters=50, solver=Utils.AdaBelief(), L2_penalty=Returns(1e-1), serialize_prefix=serialize_prefix_5)
 	end
 end
 
@@ -1002,7 +1016,7 @@ Utils.scattermat(pullback_samps, lims=(0.,1.), color=(:red,0.2), title=L"Samples
 
 # ╔═╡ 498d7371-e92d-430e-b49e-cbbfc0ae6f1f
 begin
-	tol6 = 1e-2
+	tol6 = 1e-3
 	temper_beta6 = 1.0
 	N_quad6 = 300 #typemax(Int)
 	function integral_fcn6(x)
@@ -1067,7 +1081,7 @@ begin
 	if !use_serialized
 		trimap6 = Utils.deserialize_map(dim, serialize_prefix_6)
 	else
-		trimap6,_ = Utils.TrainTransport_UniformPullbackRef(total_order_6, pts6_adapt, wts6_adapt, trimap5_comp, maxiters=100, solver=Utils.AdaBelief(), L2_penalty=Returns(1e-3), serialize_prefix=serialize_prefix_6)
+		trimap6,_ = Utils.TrainTransport_UniformPullbackRef(total_order_6, pts6_adapt, wts6_adapt, trimap5_comp, maxiters=50, solver=Utils.Descent(), L2_penalty=Returns(1e-3), serialize_prefix=serialize_prefix_6)t
 	end
 end
 
@@ -1103,6 +1117,61 @@ begin
 	Utils.CreateMarginalDensityPlot(dim, fine_grid, marginals_1d_evals_6, marginals_2d_evals_6, "target_evals6", img_prefix, title=L"\pi_6", hidedecorations=true)
 end
 
+# ╔═╡ 12b406b4-491e-43a6-9f43-6bca17d10bf8
+begin
+	reference_quad_points = Matrix{Float64}[]
+	reference_quad_weights = Vector{Float64}[]
+	reference_quad_evals = Vector{Float64}[]
+	for j in 0:2
+		files_j = joinpath(serial_prefix, string(j))
+		pattern = r"^quad_evals_ALL"
+		all_quads = filter(filename -> occursin(pattern, filename), readdir(files_j))
+		# TODO CHOOSE MOST RECENT
+		@load joinpath(files_j,all_quads[1]) all_evals
+		all_evals_nested = all_evals # Alias
+		# Each eval: (index, point, weight, eval)
+		all_evals = Tuple{Int64, Vector{Float64}, Float64, Float64}[]
+		for core_evals in all_evals_nested
+			for cache in core_evals
+				append!(all_evals, cache)
+			end
+		end
+		points = reduce(hcat, t[2] for t in all_evals)
+		weights = reduce(vcat, t[3] for t in all_evals)
+		evals = reduce(vcat, t[4] for t in all_evals)
+		push!(reference_quad_points, points)
+		push!(reference_quad_weights, weights)
+		push!(reference_quad_evals, evals)
+	end
+	function calculate_reverse_KL(trimap_pullback, ref_quad_pts, ref_quad_wts, model_evals, temper_param, obs_noise_var; trimap_zero_tol = 10eps(), target_zero_tol = 100eps(), verbose = false)
+		N = length(ref_quad_wts)
+		logpdf_trimap = similar(ref_quad_wts)
+		logpdf!(logpdf_trimap, trimap_pullback, ref_quad_pts)
+		logpdf_target = -temper_param*model_evals/(2*obs_noise_var)
+		target_quad_wts = map(1:N) do i
+			exp(logpdf_target[i]) * ref_quad_wts[i]
+		end
+		normalizing_const = sum(target_quad_wts)
+		target_quad_wts ./= normalizing_const
+		log_normalizing_const = log(normalizing_const)
+		sum(1:N) do i
+			if exp(logpdf_trimap[i]) < trimap_zero_tol
+				verbose && @warn "Found point $(ref_quad_pts[:,i]) with trimap density $(exp(logpdf_trimap[i])) and target density $(exp(logpdf_target[i]-log_normalizing_const))"
+				return exp(logpdf_target[i] - log_normalizing_const) < target_zero_tol ? 0. : Inf
+			end
+			(logpdf_target[i] - log_normalizing_const - logpdf_trimap[i])*target_quad_wts[i]
+		end
+	end
+	md"### Add KL divergence capabilities"
+end
+
+# ╔═╡ ba630ad3-9b4e-492c-a8d2-4da79b4d2c9e
+begin
+	# kls = [calculate_reverse_KL(pullback, reference_quad_points[end], reference_quad_weights[end], reference_quad_evals[end], 1., obs_noise_var)]
+	kl_end_to_end = calculate_reverse_KL(pullback_trimap3, reference_quad_points[end], reference_quad_weights[end], reference_quad_evals[end], 1., obs_noise_var)
+	L"$D_{KL}(S_6^\sharp\eta\|\pi_6) = %$kl_end_to_end"
+end
+
 # ╔═╡ 5b2ab875-b55d-4c71-86b3-091c1e34f263
 begin
 	num_evals_total = length(eval_dict0)+length(eval_dict1)+length(eval_dict2)+length(eval_dict3)+length(eval_dict4)+length(eval_dict5)
@@ -1120,10 +1189,10 @@ end
 # ╠═57e45b60-86c9-4a4d-b136-095a81078a5b
 # ╟─b13d7a69-854f-4011-9b74-c29673c5b6d5
 # ╟─28b20fc2-488b-425c-a27b-dba40a8ae1e3
-# ╟─c59883e5-aefd-464c-af01-5742c0210ad1
+# ╠═c59883e5-aefd-464c-af01-5742c0210ad1
 # ╟─efb3c6b1-e055-4ed7-8d8f-66fc934be845
 # ╠═577a7e13-d11c-459a-a1d0-35e2458684d9
-# ╠═9d999f36-a5f4-4d87-92a1-4604a8f0f77e
+# ╠═7eb811e6-0321-4ba2-b9b9-c4d32fce7d5e
 # ╟─b7df8946-220f-4be2-a5a0-b40ccf1cd30b
 # ╟─05c10208-3d6e-45cc-a017-021953e9322f
 # ╠═eb34d4ee-b448-4711-81a7-5209e7c60732
@@ -1136,13 +1205,13 @@ end
 # ╠═2999ce0e-8cf6-481e-8f6d-f26900d6633e
 # ╠═fea5d9dc-b45e-401e-9ac0-d1442ba380e6
 # ╠═f4b7667d-cf74-4e47-9765-37b367d9e0ce
-# ╟─f052f450-53f3-4a01-8f8a-9f178b0b9592
+# ╠═f052f450-53f3-4a01-8f8a-9f178b0b9592
 # ╟─0bedc3f8-7dce-4fe5-a029-82b29854f5e3
 # ╠═cde4d710-0cee-4ee6-a865-d68cd4fb3af9
 # ╠═329be179-8f0f-4598-acfc-a9f8b73a762d
 # ╠═8160d884-5b93-4f24-9061-77b6f7ec0900
 # ╟─03a14e1a-78ca-4fa0-a20c-4047465b054f
-# ╠═3dbc44d9-5027-4187-a6c1-53011c8c8eb3
+# ╟─3dbc44d9-5027-4187-a6c1-53011c8c8eb3
 # ╟─e0863f32-1092-4afc-95a4-549e06fcc2e4
 # ╠═7a04be13-7077-4d99-a0c8-3eb18ebe338a
 # ╠═9630153f-1fc5-4e5a-b37d-8f122e051d05
@@ -1150,7 +1219,7 @@ end
 # ╟─f9ffc80f-a7a9-4fc7-a135-10b069e05b37
 # ╟─99f9c8d9-adec-47d3-98a6-4fd1344376c0
 # ╠═c527878d-75e0-4a4b-beec-80818c0696d6
-# ╠═7b149471-72dd-45ef-a59c-7ef80552d52d
+# ╟─7b149471-72dd-45ef-a59c-7ef80552d52d
 # ╠═d493b869-0eaf-4976-a53e-7b6b3cd6fb0c
 # ╠═905ca806-53bc-4072-ba77-616ad153d8d5
 # ╟─ba9d6670-c30f-4f65-a27c-ab264d2f33c1
@@ -1158,41 +1227,46 @@ end
 # ╠═8c84c3df-4bad-4eb9-9222-fabf01de847c
 # ╠═26094616-f85d-4d91-9a81-a64f7e455200
 # ╠═28191a50-9a21-474a-9a90-e4dc93705749
-# ╟─f9ef2244-cce3-4652-9cdf-42f6deef262d
+# ╠═f9ef2244-cce3-4652-9cdf-42f6deef262d
 # ╟─c1e7b5b2-07bd-47d7-b778-30309ea3a16a
+# ╠═31371330-556a-4fd3-a460-7dfad1241fe6
 # ╠═0f389681-3005-4a76-b6fa-d6020edd6944
 # ╠═a6265e02-fb83-45b8-a896-ba688e1eaa4a
 # ╟─8ba2d67e-e6b6-43bc-b20b-dac2e0e443ed
 # ╠═9e7d4022-c170-4689-bbef-738c8674696e
 # ╠═b82ae736-166b-4c9c-ba5b-f776d1144750
 # ╠═e257f41a-4c22-4414-9b14-71feeabd6aee
-# ╟─fa834087-2a83-4edc-b48b-e0457d0e6062
+# ╠═fa834087-2a83-4edc-b48b-e0457d0e6062
 # ╠═ccca3d0c-78d9-4e4d-b894-f1d5ec4ae058
+# ╠═9159c475-58ba-4cbb-b3c0-70f7e9fbbd7c
 # ╠═1d1f75af-5177-428f-9158-ccd36295ae04
 # ╠═268ce481-e7a9-4f02-aa21-cb7bccc54246
 # ╟─27b27253-18b2-42b8-837d-60b376c82444
 # ╠═6b2cb90a-8e8b-4f2a-b29a-26deb798636e
 # ╠═a7597e15-97c6-43ea-9713-1efaac71a6ca
 # ╠═7a668f28-b3ab-49fb-ba94-dd17f9309a34
-# ╟─c6b93aaf-a60d-4ade-93a1-f010df5d3810
-# ╟─2efe2735-b183-41a6-917b-eedb096e221e
+# ╠═c6b93aaf-a60d-4ade-93a1-f010df5d3810
+# ╠═2efe2735-b183-41a6-917b-eedb096e221e
 # ╠═5616b1af-a47b-47ec-a760-f964f78a5ce8
 # ╠═ccc45e76-4ea3-455d-93f8-229c4ac82e91
 # ╟─e17a210a-aef7-4453-b64a-7e49dca21cd6
 # ╠═236f423d-ca42-4069-afaf-9c8ed50b0a46
 # ╠═76a0f815-8356-4a67-88d4-dcd2493057f5
 # ╠═bf89d399-4e3b-4144-a798-3c29ec6fe5fa
-# ╟─305f8d7b-5588-443a-aeb7-c55a6371d257
-# ╟─b26ab1b0-20ad-4289-bd17-54e8d0d6d0b5
+# ╠═305f8d7b-5588-443a-aeb7-c55a6371d257
+# ╠═b26ab1b0-20ad-4289-bd17-54e8d0d6d0b5
 # ╠═8c0a1886-abc2-4de6-bc38-0d72f61a7159
 # ╠═d2ebb451-c086-42cb-9672-33ba93d50018
 # ╟─732b6e9c-55d6-47d5-ae62-80a081c365f5
 # ╠═498d7371-e92d-430e-b49e-cbbfc0ae6f1f
 # ╠═e041c9fa-4e1e-46cc-be49-fc41489c9a8b
 # ╟─8aa7aa56-f151-45c7-be20-fc2d4b1be1ec
+# ╠═c010ae91-f86e-44f5-a53f-ddb8336de5bb
 # ╠═213aa455-dc29-4d1f-bb97-66026473d9dc
 # ╠═634a100a-a706-40c7-bf64-783a78c2b39e
 # ╠═cfb1ddcb-2620-424c-bf75-ebb6e41d4a58
-# ╠═8fdca1c5-5754-4b7b-a137-b477b925b598
-# ╟─dfb9bb43-719d-4a98-a163-8805b5d54a6d
+# ╟─8fdca1c5-5754-4b7b-a137-b477b925b598
+# ╠═dfb9bb43-719d-4a98-a163-8805b5d54a6d
+# ╠═12b406b4-491e-43a6-9f43-6bca17d10bf8
+# ╠═ba630ad3-9b4e-492c-a8d2-4da79b4d2c9e
 # ╟─5b2ab875-b55d-4c71-86b3-091c1e34f263
