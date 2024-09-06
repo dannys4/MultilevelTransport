@@ -62,7 +62,7 @@ begin
 	obs_noise_var = 0.2^2
 	dim = length(params)
 	ref_distribution = product_distribution(fill(Uniform(),dim))
-	use_serialized = true
+	use_serialized = false
 	md"### Initialize MrHyDE models"
 end
 
