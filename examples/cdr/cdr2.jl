@@ -188,11 +188,22 @@ function create_quad_fig(pts, wts, level::Int)
 	fig
 end
 
+# ╔═╡ 37396090-5b78-49d6-b24a-64c4ca243d87
+function max_ESS(pts, wts, max_remove=5, rev=true)
+	sp_wts = sortperm(wts; rev)
+	wts_view = j->@view(wts[sp_wts[j:end]])
+	ESS_calcs = map(j->sum(wts_view(j))^2/sum(abs2, wts_view(j)), 1:length(wts))
+	j_start = min(max_remove+1, findmax(ESS_calcs)[2])
+	pts_final = pts[:,sp_wts[j_start:end]]
+	wts_final = wts[  sp_wts[j_start:end]]
+	pts_final, wts_final
+end
+
 # ╔═╡ ac267cda-a9f8-4a1b-8526-0115a18d534c
 begin
 	temper_beta0=0.05
 	tol0 = 1e-2
-	N_eval0 = 50
+	N_eval0 = 100
 	rng = Xoshiro(2840284)
 end
 
@@ -201,22 +212,20 @@ begin
 	function integral_fcn0(x)
 		exp(-temper_beta0*observe(obs_interfaces[1], collect(x))/(2obs_noise_var))
 	end
-	pts0 = Utils.qmc_points(rng, dim, N_eval0)
+	pts0_ref = Utils.qmc_points(rng, dim, N_eval0)
 	eval_dict0 = Dict{Vector{Float64},Float64}()
-	@progress for j in axes(pts0,2)
-		eval_dict0[pts0[:,j]] = integral_fcn0(pts0[:,j])
+	@progress for j in axes(pts0_ref,2)
+		eval_dict0[pts0_ref[:,j]] = integral_fcn0(pts0_ref[:,j])
 	end
-	wts0 = fill(1/N_eval0, N_eval0)
 
 	@info "Total evaluations, step 0: $(length(eval_dict0))"
 end
 
 # ╔═╡ 40cddafe-7969-408d-9e01-31439e14eea1
 begin
-	wts0_final = [eval_dict0[pts0[:,j]]*wts0[j] for j in axes(pts0,2)]
-	wts0_final ./= sum(wts0_final)
-	pts0_final = pts0
-end;
+	wts0 = [eval_dict0[pts0_ref[:,j]] for j in axes(pts0_ref,2)]
+	pts0_final, wts0_final = max_ESS(pts0_ref, wts0)
+end
 
 # ╔═╡ 8910481c-c767-426b-a2ae-723be0b1bb97
 create_quad_fig(pts0_final, wts0_final, 0)
@@ -225,10 +234,10 @@ create_quad_fig(pts0_final, wts0_final, 0)
 begin
 	total_order_0 = 4
 	serialize_prefix_0 = joinpath(serial_prefix, "0/")
-	if !use_serialized
+	if use_serialized
 		trimap0 = Utils.deserialize_map(dim, serialize_prefix_0)
 	else
-		trimap0,_ = Utils.TrainTransport_UniformRef(total_order_0, pts0_final, wts0_final, maxiters=20, solver=optimizer, L2_penalty=Returns(10e0), serialize_prefix=serialize_prefix_0)
+		trimap0,_ = Utils.TrainTransport_UniformRef(total_order_0, pts0_final, wts0_final, maxiters=30, solver=optimizer, L2_penalty=Returns(1e-0), serialize_prefix=serialize_prefix_0)
 	end
 end
 
@@ -238,7 +247,7 @@ pullback_trimap0 = Utils.PullbackDistribution(trimap0, ref_distribution);
 # ╔═╡ e163ffb1-8aa2-4c2f-95f3-5feb9bed793e
 begin
 	pullback_logpdf0 = nothing
-	if !use_serialized
+	if use_serialized
 		pullback_logpdf0_fname = Utils.find_most_recent_files(["pullback_logpdf0"], readdir(img_prefix), "jld2")
 		@load joinpath(img_prefix,pullback_logpdf0_fname[]) pullback_logpdf0
 	else
@@ -260,11 +269,20 @@ begin
 	Utils.CreateMarginalDensityPlot(dim, fine_grid, marginals_1d_evals_0, marginals_2d_evals_0, "target_evals0", img_prefix, title=L"\pi_0", hidedecorations=true)
 end
 
+# ╔═╡ 94d86e1b-2cb5-4e08-9ec6-26ea77ded62c
+begin
+	kl_0_to_end = calculate_reverse_KL(pullback_trimap0, reference_quad_points[end], reference_quad_weights[end], reference_quad_evals[end], 1., obs_noise_var)
+	L"$D_{KL}(\overline{S}_0^\sharp\eta\|\pi_6) = %$kl_0_to_end"
+end
+
+# ╔═╡ a83dfaa0-3f6c-4129-9d93-f201d7ac947f
+N_samp_pullback0 = 5000; sample_pullback0 = Inverse(trimap0, zeros(0, N_samp_pullback0), rand(Xoshiro(204828), dim, N_samp_pullback0));
+
 # ╔═╡ 72c5fbc9-3305-48d3-b534-f99a4fa8e05b
 begin
 	temper_beta1 = 0.075
 	tol1 = 1e-2
-	N_eval1 = 50
+	N_eval1 = 100
 end
 
 # ╔═╡ 68e79617-748c-46d6-81b9-a52a7f38bc1f
@@ -272,29 +290,34 @@ begin
 	Random.seed!(rng, 28402834) # TODO: Remove. Just need reproducibility for now
 	integral_fcn1 = create_integral_fcn(temper_beta1, obs_interfaces[1], trimap0, pullback_trimap0)
 	
-	pts1 = Utils.qmc_points(rng, dim, N_eval1)
+	pts1_ref = Utils.qmc_points(rng, dim, N_eval1)
 	eval_dict1 = Dict{Vector{Float64},Float64}()
-	@progress for j in axes(pts1,2)
-		eval_dict1[pts1[:,j]] = integral_fcn1(pts1[:,j])
+	@progress for j in axes(pts1_ref,2)
+		eval_dict1[pts1_ref[:,j]] = integral_fcn1(pts1_ref[:,j])
 	end
 
-	wts1_final = [eval_dict1[pts1[:,j]] for j in axes(pts1,2)]
-	wts1_final ./= sum(wts1_final)
-	pts1_final = Inverse(trimap0, zeros(0, N_eval1), pts1)
+	wts1 = [eval_dict1[pts1_ref[:,j]] for j in axes(pts1_ref,2)]
+	wts1 ./= sum(wts1)
+	pts1 = Inverse(trimap0, zeros(0, N_eval1), pts1_ref)
 	@info "Level 1 total evaluations: $(length(eval_dict1))"
 end;
+
+# ╔═╡ 161fef35-4b34-42e9-a87d-3ff663f5065e
+begin
+	pts1_final, wts1_final = max_ESS(pts1, wts1)
+end
 
 # ╔═╡ 9a9b30e7-e671-4c7d-b49e-f03b45207393
 create_quad_fig(pts1_final, wts1_final, 1)
 
 # ╔═╡ ca85129d-b642-4615-ab48-63c183733fa2
 begin
-	total_order_1 = 3
+	total_order_1 = 5
 	serialize_prefix_1 = joinpath(img_prefix, "serial/1/")
-	if !use_serialized
+	if use_serialized
 		trimap1 = Utils.deserialize_map(dim, serialize_prefix_1)
 	else
-		trimap1,_ = Utils.TrainTransport_UniformPullbackRef(total_order_1, pts1_final, wts1_final, trimap0, maxiters=20, solver=optimizer, L2_penalty=Returns(1e-1), serialize_prefix=serialize_prefix_1)
+		trimap1,_ = Utils.TrainTransport_UniformPullbackRef(total_order_1, pts1_final, wts1_final, trimap0, maxiters=25, solver=optimizer, L2_penalty=Returns(1e-1), serialize_prefix=serialize_prefix_1)
 	end
 end
 
@@ -308,7 +331,7 @@ end
 # ╔═╡ 1e14bdd4-bb10-42c4-8c5c-101edbe001fe
 begin
 	pullback_logpdf1 = nothing
-	if !use_serialized
+	if use_serialized
 		pullback_logpdf1_fname = Utils.find_most_recent_files(["pullback_logpdf1"], readdir(img_prefix), "jld2")
 		@load joinpath(img_prefix,pullback_logpdf1_fname[]) pullback_logpdf1
 	else
@@ -330,6 +353,12 @@ begin
 	Utils.CreateMarginalDensityPlot(dim, fine_grid, marginals_1d_evals_1, marginals_2d_evals_1, "target_evals1", img_prefix, title=L"\pi_1", hidedecorations=true)
 end
 
+# ╔═╡ 26beb364-5048-4780-831c-bb058ab5cdd1
+begin
+	kl_1_to_end = calculate_reverse_KL(pullback_trimap1, reference_quad_points[end], reference_quad_weights[end], reference_quad_evals[end], 1., obs_noise_var)
+	L"$D_{KL}(\overline{S}_1^\sharp\eta\|\pi_6) = %$kl_1_to_end"
+end
+
 # ╔═╡ 5bb4379d-7167-4953-b837-43e5464d02a8
 begin
 	tol2 = 1e-2
@@ -342,29 +371,32 @@ begin
 	Random.seed!(rng, 2948204) #TODO: Remove, just needed for now
 	integral_fcn2 = create_integral_fcn(temper_beta2, obs_interfaces[2], trimap1_comp, pullback_trimap1)
 	
-	pts2 = Utils.qmc_points(rng, dim, N_eval2)
+	pts2_ref = Utils.qmc_points(rng, dim, N_eval2)
 	eval_dict2 = Dict{Vector{Float64},Float64}()
-	@progress for j in axes(pts2,2)
-		eval_dict2[pts2[:,j]] = integral_fcn2(pts2[:,j])
+	@progress for j in axes(pts2_ref,2)
+		eval_dict2[pts2_ref[:,j]] = integral_fcn2(pts2_ref[:,j])
 	end
 
-	wts2_final = [eval_dict2[pts2[:,j]] for j in axes(pts2,2)]
-	wts2_final ./= sum(wts2_final)
-	pts2_final = Inverse(trimap1_comp, zeros(0, N_eval2), pts2)
+	wts2 = [eval_dict2[pts2_ref[:,j]] for j in axes(pts2_ref,2)]
+	wts2 ./= sum(wts2)
+	pts2 = Inverse(trimap1_comp, zeros(0, N_eval2), pts2_ref)
 	@info "Level 2 total evaluations: $(length(eval_dict2))"
 end
+
+# ╔═╡ 6306dc44-ebe1-47e1-b502-769234e42806
+pts2_final, wts2_final = max_ESS(pts2, wts2)
 
 # ╔═╡ c5a9edb8-0e3a-4e0c-951a-20cecb6e52a4
 create_quad_fig(pts2_final, wts2_final, 2)
 
 # ╔═╡ 06dea2c7-f47a-4205-8956-9bdbaf45b2ca
 begin
-	total_order_2 = 5
+	total_order_2 = 4
 	serialize_prefix_2 = joinpath(img_prefix, "serial/2/")
-	if !use_serialized
+	if use_serialized
 		trimap2 = Utils.deserialize_map(dim, serialize_prefix_2)
 	else
-		trimap2,_ = Utils.TrainTransport_UniformPullbackRef(total_order_2, pts2_final, wts2_final, trimap1_comp, maxiters=50, solver=optimizer, L2_penalty=Returns(1e-5), serialize_prefix=serialize_prefix_2)
+		trimap2,_ = Utils.TrainTransport_UniformPullbackRef(total_order_2, pts2_final, wts2_final, trimap1_comp, maxiters=50, solver=optimizer, L2_penalty=Returns(1e-7), serialize_prefix=serialize_prefix_2)
 	end
 end
 
@@ -378,7 +410,7 @@ end
 # ╔═╡ fc8df1a3-0383-4979-89b8-8dd79c5272be
 begin
 	pullback_logpdf2 = nothing
-	if !use_serialized
+	if use_serialized
 		pullback_logpdf2_fname = Utils.find_most_recent_files(["pullback_logpdf2"], readdir(img_prefix), "jld2")
 		@load joinpath(img_prefix,pullback_logpdf2_fname[]) pullback_logpdf2
 	else
@@ -412,29 +444,34 @@ begin
 	Random.seed!(rng, 745826) #TODO: Remove, just needed for now
 	integral_fcn3 = create_integral_fcn(temper_beta3, obs_interfaces[3], trimap2_comp, pullback_trimap2)
 
-	pts3 = Utils.qmc_points(rng, dim, N_eval3)
+	pts3_ref = Utils.qmc_points(rng, dim, N_eval3)
 	eval_dict3 = Dict{Vector{Float64},Float64}()
-	@progress for j in axes(pts3,2)
-		eval_dict3[pts3[:,j]] = integral_fcn3(pts3[:,j])
+	@progress for j in axes(pts3_ref,2)
+		eval_dict3[pts3_ref[:,j]] = integral_fcn3(pts3_ref[:,j])
 	end
 	
-	wts3_final = [eval_dict3[pts3[:,j]] for j in axes(pts3,2)]
-	wts3_final ./= sum(wts3_final)
-	pts3_final = Inverse(trimap2_comp, zeros(0, N_eval3), pts3)
+	wts3 = [eval_dict3[pts3_ref[:,j]] for j in axes(pts3_ref,2)]
+	pts3 = Inverse(trimap2_comp, zeros(0, N_eval3), pts3_ref)
 	@info "Level 3 total evaluations: $(length(eval_dict3))"
 end
+
+# ╔═╡ d3c3d6ba-daa9-4b37-ae63-977bc0d79206
+pts3_final, wts3_final = max_ESS(pts3, wts3)
+
+# ╔═╡ 28ac1661-1267-4447-a658-7ffec730c7da
+wts3_final ./= sum(wts3_final)
 
 # ╔═╡ 372d3efe-41e5-4799-96aa-0c8b92f624e1
 create_quad_fig(pts3_final, wts3_final, 3)
 
 # ╔═╡ 9d970a78-3593-4c27-af6d-3fcc7a91ca63
 begin
-	total_order_3 = 4
+	total_order_3 = 3
 	serialize_prefix_3 = joinpath(img_prefix, "serial/3/")
-	if !use_serialized
+	if use_serialized
 		trimap3 = Utils.deserialize_map(dim, serialize_prefix_3)
 	else
-		trimap3,_ = Utils.TrainTransport_UniformPullbackRef(total_order_3, pts3_final, wts3_final, trimap2_comp, maxiters=50, solver=optimizer, L2_penalty=Returns(1e-1), serialize_prefix=serialize_prefix_3)
+		trimap3,_ = Utils.TrainTransport_UniformPullbackRef(total_order_3, pts3_final, wts3_final, trimap2_comp, maxiters=50, solver=optimizer, L2_penalty=Returns(1e-7), serialize_prefix=serialize_prefix_3)
 	end
 end
 
@@ -448,7 +485,7 @@ end
 # ╔═╡ 5ba922c8-2d98-42be-8b8d-0078451859df
 begin
 	pullback_logpdf3 = nothing
-	if !use_serialized
+	if use_serialized
 		pullback_logpdf3_fname = Utils.find_most_recent_files(["pullback_logpdf3"], readdir(img_prefix), "jld2")
 		@load joinpath(img_prefix,pullback_logpdf3_fname[]) pullback_logpdf3
 	else
@@ -470,6 +507,12 @@ begin
 	Utils.CreateMarginalDensityPlot(dim, fine_grid, marginals_1d_evals_3, marginals_2d_evals_3, "target_evals3", img_prefix, title=L"\pi_3", hidedecorations=true)
 end
 
+# ╔═╡ 91e6271f-23a1-4885-bc9e-8e3b1285e869
+begin
+	kl_3_to_end = calculate_reverse_KL(pullback_trimap3, reference_quad_points[end], reference_quad_weights[end], reference_quad_evals[end], 1., obs_noise_var)
+	L"$D_{KL}(\overline{S}_3^\sharp\eta\|\pi_6) = %$kl_3_to_end"
+end
+
 # ╔═╡ b2b5050b-6414-48cf-9cd2-4ee3971a17d8
 begin
 	tol4 = 1e-2
@@ -482,17 +525,22 @@ begin
 	Random.seed!(rng, 626491) #TODO: Remove, just needed for now
 	integral_fcn4 = create_integral_fcn(temper_beta4, obs_interfaces[3], trimap3_comp, pullback_trimap3)
 	
-	pts4 = Utils.qmc_points(rng, dim, N_eval4)
+	pts4_ref = Utils.qmc_points(rng, dim, N_eval4)
 	eval_dict4 = Dict{Vector{Float64},Float64}()
-	@progress for j in axes(pts4,2)
-		eval_dict4[pts4[:,j]] = integral_fcn4(pts4[:,j])
+	@progress for j in axes(pts4_ref,2)
+		eval_dict4[pts4_ref[:,j]] = integral_fcn4(pts4_ref[:,j])
 	end
 	
-	wts4_final = [eval_dict4[pts4[:,j]] for j in axes(pts4,2)]
-	wts4_final ./= sum(wts4_final)
-	pts4_final = Inverse(trimap3_comp, zeros(0, N_eval4), pts4)
+	wts4 = [eval_dict4[pts4_ref[:,j]] for j in axes(pts4_ref,2)]
+	pts4 = Inverse(trimap3_comp, zeros(0, N_eval4), pts4_ref)
 	@info "Level 4 total evaluations: $(length(eval_dict4))"
 end
+
+# ╔═╡ 4967b49b-bfb4-4027-9399-4eeaf0e3ca8d
+pts4_final, wts4_final = max_ESS(pts4, wts4)
+
+# ╔═╡ 192acfca-c9ad-4f9e-8f0c-9ddba31bf7ad
+wts4_final ./= sum(wts4_final)
 
 # ╔═╡ 5cb2cd8e-68b9-455f-a260-870c4b9febb6
 create_quad_fig(pts4_final, wts4_final, 4)
@@ -501,10 +549,10 @@ create_quad_fig(pts4_final, wts4_final, 4)
 begin
 	total_order_4 = 4
 	serialize_prefix_4 = joinpath(img_prefix, "serial/4/")
-	if !use_serialized
+	if use_serialized
 		trimap4 = Utils.deserialize_map(dim, serialize_prefix_4)
 	else
-		trimap4,_ = Utils.TrainTransport_UniformPullbackRef(total_order_4, pts4_final, wts4_final, trimap3_comp, maxiters=250, solver=optimizer, L2_penalty=Returns(1e-3), serialize_prefix=serialize_prefix_4)
+		trimap4,_ = Utils.TrainTransport_UniformPullbackRef(total_order_4, pts4_final, wts4_final, trimap3_comp, maxiters=100, solver=optimizer, L2_penalty=Returns(1e-3), serialize_prefix=serialize_prefix_4)
 	end
 end
 
@@ -518,7 +566,7 @@ end
 # ╔═╡ 124792a4-d6f1-4ddb-98d1-c970affdb126
 begin
 	pullback_logpdf4 = nothing
-	if !use_serialized
+	if use_serialized
 		pullback_logpdf4_fname = Utils.find_most_recent_files(["pullback_logpdf4"], readdir(img_prefix), "jld2")
 		@load joinpath(img_prefix,pullback_logpdf4_fname[]) pullback_logpdf4
 	else
@@ -540,6 +588,12 @@ begin
 	Utils.CreateMarginalDensityPlot(dim, fine_grid, marginals_1d_evals_4, marginals_2d_evals_4, "target_evals4", img_prefix, title=L"\pi_4", hidedecorations=true)
 end
 
+# ╔═╡ 1a3663e9-686a-4b94-8d9b-f2cb9dab41ad
+begin
+	kl_4_to_end = calculate_reverse_KL(pullback_trimap4, reference_quad_points[end], reference_quad_weights[end], reference_quad_evals[end], 1., obs_noise_var)
+	L"$D_{KL}(\overline{S}_4^\sharp\eta\|\pi_6) = %$kl_4_to_end"
+end
+
 # ╔═╡ 23e6a4e0-bdfe-4b45-bf2f-d20e116e05f9
 "Create nested leja rule on [0,1] without zero weights"
 function leja01_closed_nested_new(level)
@@ -558,18 +612,23 @@ begin
 	Random.seed!(rng, 1018294) #TODO: Remove, just needed for now
 	integral_fcn5 = create_integral_fcn(temper_beta5, obs_interfaces[3], trimap4_comp, pullback_trimap4)
 	
-	pts5 = Utils.qmc_points(rng, dim, N_eval5)
+	pts5_ref = Utils.qmc_points(rng, dim, N_eval5)
 	eval_dict5 = Dict{Vector{Float64},Float64}()
-	@progress for j in axes(pts5,2)
-		eval_dict5[pts5[:,j]] = integral_fcn5(pts5[:,j])
+	@progress for j in axes(pts5_ref,2)
+		eval_dict5[pts5_ref[:,j]] = integral_fcn5(pts5_ref[:,j])
 	end
 	
-	wts5_final = [eval_dict5[pts5[:,j]] for j in axes(pts5,2)]
-	wts5_final ./= sum(wts5_final)
-	pts5_final = Inverse(trimap4_comp, zeros(0, N_eval5), pts5)
+	wts5 = [eval_dict5[pts5_ref[:,j]] for j in axes(pts5_ref,2)]
+	pts5 = Inverse(trimap4_comp, zeros(0, N_eval5), pts5_ref)
 	
 	@info "Level 5 total evaluations: $(length(eval_dict5))"
 end
+
+# ╔═╡ 4102eb73-e37a-4c40-b042-4e68bb49243f
+pts5_final, wts5_final = max_ESS(pts5, wts5)
+
+# ╔═╡ 76c3bfa2-3825-4804-a9c9-c79a157a6c3b
+wts5_final ./= sum(wts5_final)
 
 # ╔═╡ e05eb9d8-5c9e-4da1-a7a5-7fd6f5daad97
 # begin
@@ -588,21 +647,27 @@ end
 create_quad_fig(pts5_final, wts5_final, 5)
 
 # ╔═╡ bf9b8786-2ef2-4b7e-97b2-27922a5c2578
-# begin
-# 	total_order_5 = 6
-# 	serialize_prefix_5 = joinpath(img_prefix, "serial/5/")
-# 	if !use_serialized
-# 		trimap5 = Utils.deserialize_map(dim, serialize_prefix_5)
-# 	else
-# 		trimap5,_ = Utils.TrainTransport_UniformPullbackRef(total_order_5, pts5_final, wts5_final, trimap4_comp, maxiters=250, solver=optimizer, L2_penalty=Returns(1e0), serialize_prefix=serialize_prefix_5)
-# 	end
-# end
+begin
+	total_order_5 = 3
+	serialize_prefix_5 = joinpath(img_prefix, "serial/5/")
+	if !use_serialized
+		trimap5 = Utils.deserialize_map(dim, serialize_prefix_5)
+	else
+		trimap5,_ = Utils.TrainTransport_UniformPullbackRef(total_order_5, pts5_final, wts5_final, trimap4_comp, maxiters=20, solver=optimizer, L2_penalty=Returns(1e-1), serialize_prefix=serialize_prefix_5)
+	end
+end
 
 # ╔═╡ f1a09fd3-1005-4108-8458-9c3085f99a57
 begin
 	trimap5_comp = ComposedMap([trimap5, trimap4, trimap3, trimap2, trimap1, trimap0])
 	pullback_trimap5 = Utils.PullbackDistribution(trimap5_comp, ref_distribution)
 	md"Now we create $\overline{S}_5 = \overline{S}_4\circ S_5$"
+end
+
+# ╔═╡ 6f89efd6-eb60-4c55-a680-c62917ba4a90
+begin
+	kl_2_to_end = calculate_reverse_KL(pullback_trimap5, reference_quad_points[end], reference_quad_weights[end], reference_quad_evals[end], 1., obs_noise_var)
+	L"$D_{KL}(\overline{S}_2^\sharp\eta\|\pi_6) = %$kl_2_to_end"
 end
 
 # ╔═╡ a8eccd02-4573-4a57-aff4-172d29018c27
@@ -630,22 +695,34 @@ begin
 	Utils.CreateMarginalDensityPlot(dim, fine_grid, marginals_1d_evals_5, marginals_2d_evals_5, "target_evals5", img_prefix, title=L"\pi_5", hidedecorations=true)
 end
 
+# ╔═╡ b2458b5c-0e5c-41a2-a7e9-8547ca2b5d36
+begin
+	kl_5_to_end = calculate_reverse_KL(pullback_trimap5, reference_quad_points[end], reference_quad_weights[end], reference_quad_evals[end], 1., obs_noise_var)
+	L"$D_{KL}(\overline{S}_5^\sharp\eta\|\pi_6) = %$kl_5_to_end"
+end
+
 # ╔═╡ 025c6e16-1879-4457-a0de-e0cf5b969bc8
 begin
 	temper_beta6 = 1.0
 	N_eval6=typemax(Int)
-	tol6=1e-2
+	tol6=3e-2
+end
+
+# ╔═╡ c025f020-a302-4910-b438-5393cd36e7c5
+"Create nested leja rule on (0,1) without zero weights"
+function leja01_open_nested_new(level)
+	leja01_open(level+1+(level>0)*4)
 end
 
 # ╔═╡ cc07741f-2b96-448f-bf7a-687596d80c00
-# begin
-# 	integral_fcn6 = create_integral_fcn(temper_beta6, obs_interfaces[3], trimap5_comp, pullback_trimap5)
-# 	mset6 = MultiIndexing.CreateTotalOrder(dim, 1)
-# 	asg6 = AdaptiveSparseGrid(mset6, leja01_closed_nested_new, tol=tol6, max_fcn_evals=N_eval6)
-# 	result6, eval_dict6, final_pts6_ref, final_wts6_ref = adaptiveIntegrate!(asg6, integral_fcn6, verbose=true)
+begin
+	integral_fcn6 = create_integral_fcn(temper_beta6, obs_interfaces[3], trimap5_comp, pullback_trimap5)
+	mset6 = MultiIndexing.CreateTotalOrder(dim, 1)
+	asg6 = AdaptiveSparseGrid(mset6, gausspatterson01_nested, tol=tol6, max_fcn_evals=N_eval6)
+	result6, eval_dict6, final_pts6_ref, final_wts6_ref = adaptiveIntegrate!(asg6, integral_fcn6, verbose=true)
 	
-# 	@info "" length(eval_dict6)
-# end
+	@info "" length(eval_dict6)
+end
 
 # ╔═╡ 45a00474-91ab-424c-8099-472c39f82fd8
 begin
@@ -677,15 +754,15 @@ create_quad_fig(pts6_final, wts6_final, 6)
 # end
 
 # ╔═╡ 7b21a62a-b0c9-4fd5-9fab-4a4b20dd2c30
-# begin
-# 	total_order_6 = 4
-# 	serialize_prefix_6 = joinpath(img_prefix, "serial/6/")
-# 	if !use_serialized
-# 		trimap6 = Utils.deserialize_map(dim, serialize_prefix_6)
-# 	else
-# 		trimap6,_ = Utils.TrainTransport_UniformPullbackRef(total_order_6, pts6_final, wts6_final, trimap5_comp, maxiters=500, solver=optimizer, L2_penalty=Returns(1e-3), serialize_prefix=serialize_prefix_6)
-# 	end
-# end
+begin
+	total_order_6 = 4
+	serialize_prefix_6 = joinpath(img_prefix, "serial/6/")
+	if !use_serialized
+		trimap6 = Utils.deserialize_map(dim, serialize_prefix_6)
+	else
+		trimap6,_ = Utils.TrainTransport_UniformPullbackRef(total_order_6, pts6_final, wts6_final, trimap5_comp, maxiters=20, solver=optimizer, L2_penalty=Returns(1e-7), serialize_prefix=serialize_prefix_6)
+	end
+end
 
 # ╔═╡ 61e98f1b-0068-46d4-a804-253eb6625009
 begin
@@ -710,6 +787,9 @@ begin
 	marginals_1d_pullback6, marginals_2d_pullback6 = Utils.get_all_marginal_densities(exp.(pullback_logpdf6))
 end
 
+# ╔═╡ 4451a7a7-1335-42ee-a50c-5fea7c3e6fd3
+marginals_1d_pullback6
+
 # ╔═╡ e1840887-3764-465a-90cb-f3cc81f18808
 Utils.CreateMarginalDensityPlot(dim, fine_grid_pullback, marginals_1d_pullback6, marginals_2d_pullback6, "pullback_evals6", img_prefix, title=L"\overline{S}^\sharp_6\eta", hidedecorations=true)
 
@@ -719,8 +799,64 @@ begin
 	Utils.CreateMarginalDensityPlot(dim, fine_grid, marginals_1d_evals_6, marginals_2d_evals_6, "target_evals6", img_prefix, title=L"\pi_6", hidedecorations=true)
 end
 
+# ╔═╡ c0d863ba-68db-443a-8970-556cc7b6374a
+begin
+	kl_6_to_end = calculate_reverse_KL(pullback_trimap6, reference_quad_points[end], reference_quad_weights[end], reference_quad_evals[end], 1., obs_noise_var)
+	L"$D_{KL}(\overline{S}_6^\sharp\eta\|\pi_6) = %$kl_6_to_end"
+end
+
 # ╔═╡ fc5d3f52-d1f5-4f46-a22f-9da8ea3a2df7
-N_eval0+N_eval1+N_eval2+N_eval3+N_eval4+length(final_wts5_ref)
+N_eval0+N_eval1+N_eval2+N_eval3+N_eval4+N_eval5+length(final_wts6_ref)
+
+# ╔═╡ 753f9309-4176-4f0f-b17c-c74189183bb5
+N_samp_pullback = 5000; samp_pullback = Inverse(trimap6, zeros(0,N_samp_pullback), rand(Xoshiro(84028), dim, N_samp_pullback))
+
+# ╔═╡ 2397e166-2875-47c3-9d33-ebb5c86c376f
+scatter(samp_pullback[3:4,:], color=(:red,0.2))
+
+# ╔═╡ dae7a0f7-4edd-424e-9368-9dddefb8aa93
+mean(samp_pullback, dims=2)[:]
+
+# ╔═╡ e01ef9f5-9129-47b1-a0bb-04343c8804fe
+begin
+	likelihood_wts = exp.(-reference_quad_evals[3]/(2obs_noise_var))
+	posterior_wts = likelihood_wts .* reference_quad_weights[3]
+	posterior_wts ./= sum(posterior_wts)
+	posterior_pts = reference_quad_points[3]
+end
+
+# ╔═╡ 3e744250-468f-4b07-8683-75183426c926
+posterior_pts*posterior_wts
+
+# ╔═╡ 0d4066b1-2268-4fb6-9885-7cf7c124c2a4
+function simple_marginalize(pts, wts)
+	margin_pts = []
+	margin_wts = []
+	for (j,(pt, wt)) in enumerate(zip(eachcol(pts), wts))
+		pt = collect(pt)
+		margin_idx = findfirst(isequal(pt), margin_pts)
+		if isnothing(margin_idx)
+			push!(margin_pts, pt)
+			push!(margin_wts, wt)
+		end
+	end
+	reduce(hcat, margin_pts), margin_wts
+end
+
+# ╔═╡ f7ee6b75-6950-4d0a-a934-f2e0555bfaa1
+posterior1_pts, posterior1_wts = simple_marginalize(posterior_pts[1:2,:], posterior_wts)
+
+# ╔═╡ 03b10b8e-8c0a-4265-bef3-855dbc7815fc
+contourf(posterior1_pts[1,:], posterior1_pts[2,:], posterior1_wts)
+
+# ╔═╡ 29de8828-33d5-4b15-a37c-de1830cdd12e
+scatter(posterior1_pts, color=(:blue, 0.4), markersize=15sqrt.(posterior1_wts/maximum(posterior1_wts)))
+
+# ╔═╡ 9f6cfedb-61db-4e5c-9dee-61e2df901ce0
+posterior_pts*posterior_wts
+
+# ╔═╡ 2f1891b7-b583-44b1-9371-bb0331f11b9b
+pts6_final*wts6_final
 
 # ╔═╡ Cell order:
 # ╠═25ce2fb0-6648-11ef-3117-4f9b1e0c843d
@@ -737,6 +873,7 @@ N_eval0+N_eval1+N_eval2+N_eval3+N_eval4+length(final_wts5_ref)
 # ╠═b5dea664-712e-4510-bdef-99bcad4514e9
 # ╠═2644a831-d7a3-4623-a1f0-3ea20b255b8a
 # ╠═7b0fc6f2-8590-4467-b584-3dc0bbfbab93
+# ╠═37396090-5b78-49d6-b24a-64c4ca243d87
 # ╠═ac267cda-a9f8-4a1b-8526-0115a18d534c
 # ╠═9ff1fa63-1a92-4ddd-bffd-e69e791d57b8
 # ╠═40cddafe-7969-408d-9e01-31439e14eea1
@@ -746,41 +883,56 @@ N_eval0+N_eval1+N_eval2+N_eval3+N_eval4+length(final_wts5_ref)
 # ╠═e163ffb1-8aa2-4c2f-95f3-5feb9bed793e
 # ╟─07390648-cfa1-4605-8c83-afdf44eb77f0
 # ╟─ab90d04f-2129-484e-9579-1d9a670862ed
+# ╟─94d86e1b-2cb5-4e08-9ec6-26ea77ded62c
+# ╠═a83dfaa0-3f6c-4129-9d93-f201d7ac947f
 # ╠═72c5fbc9-3305-48d3-b534-f99a4fa8e05b
 # ╠═68e79617-748c-46d6-81b9-a52a7f38bc1f
+# ╠═161fef35-4b34-42e9-a87d-3ff663f5065e
 # ╟─9a9b30e7-e671-4c7d-b49e-f03b45207393
 # ╠═ca85129d-b642-4615-ab48-63c183733fa2
 # ╠═70d965db-90a7-48a2-a4a9-312e8255eb18
 # ╠═1e14bdd4-bb10-42c4-8c5c-101edbe001fe
 # ╟─3d8dc5fe-1829-46db-9217-18ca44bbd186
-# ╟─513cfda0-4736-4428-96ab-6bb326e6beee
+# ╠═513cfda0-4736-4428-96ab-6bb326e6beee
+# ╠═4451a7a7-1335-42ee-a50c-5fea7c3e6fd3
+# ╟─26beb364-5048-4780-831c-bb058ab5cdd1
 # ╠═5bb4379d-7167-4953-b837-43e5464d02a8
 # ╠═99e4934c-8869-4936-a743-7f0b77eab75e
+# ╠═6306dc44-ebe1-47e1-b502-769234e42806
 # ╟─c5a9edb8-0e3a-4e0c-951a-20cecb6e52a4
 # ╠═06dea2c7-f47a-4205-8956-9bdbaf45b2ca
 # ╠═4c29437a-ce14-4c4f-8aa2-63b1010d24ed
 # ╠═fc8df1a3-0383-4979-89b8-8dd79c5272be
 # ╟─15bdf595-4d90-4f9a-8646-33c48c969138
 # ╟─74d6d989-e07a-4bdb-bf40-7f8e47b634fe
+# ╟─6f89efd6-eb60-4c55-a680-c62917ba4a90
 # ╠═554f6b74-c564-4020-92bc-fdf5b96d9d9f
 # ╠═99a6cf56-61b9-4706-8a4b-4c071724ab1d
-# ╠═372d3efe-41e5-4799-96aa-0c8b92f624e1
+# ╠═d3c3d6ba-daa9-4b37-ae63-977bc0d79206
+# ╠═28ac1661-1267-4447-a658-7ffec730c7da
+# ╟─372d3efe-41e5-4799-96aa-0c8b92f624e1
 # ╠═9d970a78-3593-4c27-af6d-3fcc7a91ca63
 # ╠═367e0455-666c-4e1d-b7b9-1bff5bd594df
 # ╠═5ba922c8-2d98-42be-8b8d-0078451859df
 # ╟─e13c3ed4-03cf-49a7-8b46-5485b05ef82d
 # ╟─d8881047-8adf-4dc8-9f45-65668711a08c
+# ╟─91e6271f-23a1-4885-bc9e-8e3b1285e869
 # ╠═b2b5050b-6414-48cf-9cd2-4ee3971a17d8
 # ╠═9bb443ef-7912-434d-8480-db0da7b24eaa
+# ╠═4967b49b-bfb4-4027-9399-4eeaf0e3ca8d
+# ╠═192acfca-c9ad-4f9e-8f0c-9ddba31bf7ad
 # ╟─5cb2cd8e-68b9-455f-a260-870c4b9febb6
 # ╠═3d62c797-da94-4c89-aac0-c8833e27825a
 # ╠═2e2cda05-7323-4e90-9cb0-7f742006e459
 # ╠═124792a4-d6f1-4ddb-98d1-c970affdb126
 # ╟─4c690818-98eb-4253-a0f1-69065c7962e6
 # ╟─eab00444-53e7-4aca-8292-3594a63666db
+# ╟─1a3663e9-686a-4b94-8d9b-f2cb9dab41ad
 # ╠═23e6a4e0-bdfe-4b45-bf2f-d20e116e05f9
 # ╠═2a60aa0c-4aec-4f54-a5d5-cdc81d338dcb
 # ╠═5af8ea11-ebc2-488b-8e20-34203204ae62
+# ╠═4102eb73-e37a-4c40-b042-4e68bb49243f
+# ╠═76c3bfa2-3825-4804-a9c9-c79a157a6c3b
 # ╠═e05eb9d8-5c9e-4da1-a7a5-7fd6f5daad97
 # ╟─c0accf21-63bb-4e78-8998-8aca6ad87eca
 # ╠═bf9b8786-2ef2-4b7e-97b2-27922a5c2578
@@ -788,14 +940,28 @@ N_eval0+N_eval1+N_eval2+N_eval3+N_eval4+length(final_wts5_ref)
 # ╠═a8eccd02-4573-4a57-aff4-172d29018c27
 # ╟─abad2a4d-5603-449b-8d15-0f8c60438c4d
 # ╟─cbf82fe9-e1d5-4aea-9136-73756395c336
+# ╟─b2458b5c-0e5c-41a2-a7e9-8547ca2b5d36
 # ╠═025c6e16-1879-4457-a0de-e0cf5b969bc8
+# ╠═c025f020-a302-4910-b438-5393cd36e7c5
 # ╠═cc07741f-2b96-448f-bf7a-687596d80c00
 # ╠═45a00474-91ab-424c-8099-472c39f82fd8
-# ╠═f0218058-d1a4-4b70-b1dd-0aa0375bf47c
+# ╟─f0218058-d1a4-4b70-b1dd-0aa0375bf47c
 # ╠═1c29244f-b0dc-4278-98c3-08ab03b02130
 # ╠═7b21a62a-b0c9-4fd5-9fab-4a4b20dd2c30
 # ╠═61e98f1b-0068-46d4-a804-253eb6625009
 # ╠═21091000-6167-4488-a6c1-866435daa91e
 # ╠═e1840887-3764-465a-90cb-f3cc81f18808
 # ╠═a138715c-1821-4864-b350-7cd1465a47ae
+# ╠═c0d863ba-68db-443a-8970-556cc7b6374a
 # ╠═fc5d3f52-d1f5-4f46-a22f-9da8ea3a2df7
+# ╠═753f9309-4176-4f0f-b17c-c74189183bb5
+# ╠═2397e166-2875-47c3-9d33-ebb5c86c376f
+# ╠═dae7a0f7-4edd-424e-9368-9dddefb8aa93
+# ╠═e01ef9f5-9129-47b1-a0bb-04343c8804fe
+# ╠═3e744250-468f-4b07-8683-75183426c926
+# ╠═0d4066b1-2268-4fb6-9885-7cf7c124c2a4
+# ╠═f7ee6b75-6950-4d0a-a934-f2e0555bfaa1
+# ╠═03b10b8e-8c0a-4265-bef3-855dbc7815fc
+# ╠═29de8828-33d5-4b15-a37c-de1830cdd12e
+# ╠═9f6cfedb-61db-4e5c-9dee-61e2df901ce0
+# ╠═2f1891b7-b583-44b1-9371-bb0331f11b9b

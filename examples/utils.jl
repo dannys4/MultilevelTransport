@@ -420,14 +420,18 @@ function CreateMarginalDensityPlot(dim, grid_1d, marginals_1d, marginals_2d, nam
     fig_models
 end
 
-function qmc_points(rng, dim, N_pts; scramble_method=OwenScramble, sample_method=SobolSample)
+function qmc_points(rng, dim, N_pts, include_boundaries = true; scramble_method=OwenScramble, sample_method=SobolSample)
 	base = QuasiMonteCarlo.nextprime(dim)
 	pad = ceil(Int, log(base, N_pts))
 	scr = scramble_method(;base, pad, rng)
 	N_samps = base^pad
 	qmc_sample = QuasiMonteCarlo.sample(N_samps, dim, sample_method())
 	qmc_sample = randomize(qmc_sample, scr)
-	qmc_sample[:,1:N_pts]
+    include_boundaries && qmc_sample[:,1:N_pts]
+    valid_idxs = [all(abs.(qmc_sample[:,j] .- 0.5) .< 0.5-eps()) for j in axes(qmc_sample,2)]
+    idx_cutoff = findfirst(cumsum(valid_idxs) .>= N_pts)
+    valid_idxs[idx_cutoff+1:end] .= false
+    qmc_sample[:,valid_idxs]
 end
 
 end

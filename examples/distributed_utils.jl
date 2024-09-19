@@ -59,9 +59,9 @@ end
     end
 
     use_serialize = serialize_frequency isa Int && serialize_path isa AbstractString
-    
+
     model = example_model_setup(model_fname, model_param_names)
-    
+
     idx_range = axes(points,2)
     isnothing(serialize_frequency) && (serialize_frequency = length(idx_range))
     cache = Vector{Tuple{Int,Vector{Float64},Float64,Float64}}(undef, serialize_frequency)
@@ -124,11 +124,11 @@ end
 
 function apply_distributed_quadrature(quadrature_type::Symbol, N::Int, example::String, model_param_names::Vector, input_suffix::String;
         serialize_frequency = 100, model_fname_prefix="/root/examples/", serialize_prefix = "/root/figs/", rng = nothing)
-
-    model_fname = joinpath(model_fname_prefix, example, "input_"*input_suffix*".yaml")
+    input_fname = input_suffix == "" ? "input.yaml" : "input_"*input_suffix*".yaml"
+    model_fname = joinpath(model_fname_prefix, example, input_fname)
     serialize_path = joinpath(serialize_prefix, example, "serial", input_suffix, "quad_evals")
     dim = length(model_param_names)
-    
+
     if quadrature_type == :quad
         N_1d = Int(sqrt(N))
         points, weights = create_tensor_quadrature(dim, N_1d)
@@ -143,7 +143,7 @@ function apply_distributed_quadrature(quadrature_type::Symbol, N::Int, example::
     else
         throw(ArgumentError("Unexpected value of quad, $quad, please use one of [:quad, :qmc, :mc]"))
     end
-    
+
     data = (points, weights)
     params = (model_fname, model_param_names, serialize_frequency, serialize_path)
     all_evals = apply_distributed(example_model_evals, point_weight_chunker, length(weights), data, params)
@@ -152,18 +152,10 @@ function apply_distributed_quadrature(quadrature_type::Symbol, N::Int, example::
 end
 
 seed = 2840285
-N_1d = 30
+N_total = 50^2
+experiment = "helmholtz/"
+param_names = ["t0","t1"]
+
 rng = Xoshiro(seed)
-@info "Starting CDR input 0..."
-apply_distributed_quadrature(:quad, N_1d^4, "cdr", ["xpos1","ypos1","xpos2","ypos2"], "0"; rng)
-@info "Finished CDR input 0!"
-Random.seed!(rng, seed)
-
-@info "Starting CDR input 1..."
-apply_distributed_quadrature(:quad, N_1d^4, "cdr", ["xpos1","ypos1","xpos2","ypos2"], "1"; rng)
-@info "Finished CDR input 1!"
-
-Random.seed!(rng, seed)
-@info "Starting CDR input 2..."
-apply_distributed_quadrature(:quad, N_1d^4, "cdr", ["xpos1","ypos1","xpos2","ypos2"], "2"; rng)
-@info "Finished CDR input 2!"
+dim = length(param_names)
+apply_distributed_quadrature(:quad, N_total, experiment, param_names, ""; rng)
