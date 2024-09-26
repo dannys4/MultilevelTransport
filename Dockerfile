@@ -1,10 +1,8 @@
-# syntax=docker/dockerfile:2
+# syntax=docker/dockerfile:1
 FROM dgsharp/mrhyde:serial_dev
 
 EXPOSE 1234
 SHELL ["/bin/bash", "-c"]
-
-RUN rm -rf /git-repos
 
 ENV MINICONDA_INSTALLER=https://repo.anaconda.com/miniconda/Miniconda3-py312_24.5.0-0-Linux-x86_64.sh \
     JULIA_VERSION=1.10.4 \
@@ -35,20 +33,33 @@ RUN source /root/.bashrc && ${CONDA_DIR}/bin/conda env create -n mpart -f /root/
 RUN wget --quiet ${JULIA_INSTALLER} -O /tmp/julia.tar.gz && \
     tar -xf /tmp/julia.tar.gz -C ${JULIA_BASE_DIR} && \
     rm /tmp/julia.tar.gz && \
-    mv ${JULIA_BASE_DIR}/julia-${JULIA_VERSION} ${JULIA_BASE_DIR}/julia && \
-    ${JULIA_BASE_DIR}/julia/bin/julia -e 'using Pkg; Pkg.add(Pkg.PackageSpec("CxxWrap",v"0.14.2"))'
-
-RUN echo 'export LD_LIBRARY_PATH=$LD_LIBRARY_PATH:/usr/local/lib:/usr/local/julia:/usr/local/python' >> ~/.bashrc && \
-    echo 'export PYTHONPATH=$PYTHONPATH:/usr/local/python' >> ~/.bashrc && \
-    echo '[bee5971c-294f-5168-9fcd-9fb3c811d495]' >> ~/.julia/artifacts/Overrides.toml && \
-    echo 'MParT = "/usr/local"' >> ~/.julia/artifacts/Overrides.toml
+    mv ${JULIA_BASE_DIR}/julia-${JULIA_VERSION} ${JULIA_BASE_DIR}/julia
 
 ENV PATH=${CONDA_DIR}/bin:${JULIA_BASE_DIR}/julia/bin:$PATH
 
-COPY misc/setup_env.sh /root/setup_env.sh
-COPY misc/*.toml /root/.julia/environments/v1.10/
+COPY misc/Project.toml /root/.julia/environments/v1.10/
 
-RUN --mount=type=bind,source=git-repos,target=/root/git-repos /root/setup_env.sh
+RUN julia -e "using Pkg; Pkg.Registry.add(); Pkg.Registry.add(RegistrySpec(url=\"https://github.com/dannys4/dannys4registry\")); Pkg.instantiate()"
+
+RUN echo 'export LD_LIBRARY_PATH=$LD_LIBRARY_PATH:/usr/local/lib:/usr/local/julia:/usr/local/python' >> ~/.bashrc && \
+    echo 'export PYTHONPATH=$PYTHONPATH:/usr/local/python' >> /root/.bashrc && \
+    echo '[bee5971c-294f-5168-9fcd-9fb3c811d495]' >> /root/.julia/artifacts/Overrides.toml && \
+    echo 'MParT = "/usr/local"' >> /root/.julia/artifacts/Overrides.toml
+
+COPY misc/*.sh /root
+
+RUN --mount=type=bind,source=git-repos,target=/root/git-repos /root/setup_mpart.sh
+
+RUN --mount=type=bind,source=git-repos,target=/root/git-repos /root/setup_mrhyde.sh
+
+RUN --mount=type=bind,source=git-repos,target=/root/git-repos /root/setup_mrhydebind.sh
+
+# Just adding extras and fixing minor issues
+
+RUN apt-get install -y tmux && \
+    echo 'export PATH=/opt/julia/bin:$PATH' >> /root/.bashrc && \
+    rm -f /root/.julia/compiled/v1.10/MParT/* && \
+    julia -e "using Pkg; Pkg.develop(PackageSpec(path=\"/usr/local/julia/MrHyDE\"))"
 
 WORKDIR /root
 
