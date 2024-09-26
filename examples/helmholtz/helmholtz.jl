@@ -221,24 +221,24 @@ begin
 end
 
 # ╔═╡ 9e609ed7-4ec1-4602-83e1-7f2c7f8344b2
-# begin
-# 	temper_beta0 = 0.1
-# 	N_eval0 = 50
-# 	function integral_fcn0(x)
-# 		likelihood = -temper_beta0*observe(obs_interface, collect(x))/(2obs_noise_var)
-# 		exp(likelihood)
-# 	end
-# 	pts0 = Utils.qmc_points(rng, dim, N_eval0, false)
-# 	eval_dict0 = Dict{Vector{Float64},Float64}()
-# 	@progress for j in axes(pts0,2)
-# 		eval_dict0[pts0[:,j]] = integral_fcn0(pts0[:,j])
-# 	end
-# 	wts0_final = [eval_dict0[pts0[:,j]] for j in axes(pts0,2)]
-# 	wts0_final ./= sum(wts0_final)
-# 	pts0_final = pts0
+begin
+	temper_beta0 = 0.1
+	N_eval0 = 50
+	function integral_fcn0(x)
+		likelihood = -temper_beta0*observe(obs_interface, collect(x))/(2obs_noise_var)
+		exp(likelihood)
+	end
+	pts0 = Utils.qmc_points(rng, dim, N_eval0, false)
+	eval_dict0 = Dict{Vector{Float64},Float64}()
+	@progress for j in axes(pts0,2)
+		eval_dict0[pts0[:,j]] = integral_fcn0(pts0[:,j])
+	end
+	wts0_final = [eval_dict0[pts0[:,j]] for j in axes(pts0,2)]
+	wts0_final ./= sum(wts0_final)
+	pts0_final = pts0
 
-# 	@info "Total evaluations, step 0: $(length(eval_dict0))"
-# end
+	@info "Total evaluations, step 0: $(length(eval_dict0))"
+end
 
 # ╔═╡ 06873f6e-12cf-4f03-a2e4-ec57e81978f9
 create_quad_fig(pts0_final, wts0_final, 0)

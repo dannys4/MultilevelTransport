@@ -14,6 +14,9 @@ end
 # ╔═╡ c0c4dd23-9938-48e8-9a93-4151576b9e53
 using MrHyDE, MParT, Distributions, CairoMakie, Statistics, Random, Dates, ProgressLogging, LinearAlgebra, JLD2, SparseQuadrature; import MultiIndexing
 
+# ╔═╡ fb60ce7c-5f68-4d0c-956f-6261645d3adc
+using Interpolations
+
 # ╔═╡ f9f99715-eb62-4303-ac4c-8c76b2b70461
 begin
 	rng = Xoshiro(8230482)
@@ -227,6 +230,17 @@ begin
 	md"### Add assorted plotting functions"
 end
 
+# ╔═╡ bde8d934-6085-46cb-9f46-6dac468e678a
+function max_ESS(pts, wts, rev=true)
+	sp_wts = sortperm(wts; rev)
+	wts_view = j->@view(wts[sp_wts[j:end]])
+	ESS_calcs = map(j->sum(wts_view(j))^2/sum(abs2, wts_view(j)), 1:length(wts))
+	j_start = findmax(ESS_calcs)[2]
+	pts_final = pts[:,sp_wts[j_start:end]]
+	wts_final = wts[  sp_wts[j_start:end]]
+	pts_final, wts_final
+end
+
 # ╔═╡ fe8356ae-7bc2-424d-9013-6cbc687f2065
 begin
 	temper_beta0 = 0.9
@@ -319,19 +333,6 @@ begin
 	@info "Level 1 total evaluations: $(length(eval_dict1))"
 end
 
-# ╔═╡ a1201aac-48fe-4195-ba14-6a7b9fa453cf
-# begin
-# 	mset1 = MultiIndexing.CreateTotalOrder(dim, 1)
-# 	asg1 = AdaptiveSparseGrid(mset1, leja01_closed_nested_new, tol=tol1, max_fcn_evals=N_quad1)
-# 	result1, eval_dict1, final_pts1_ref, final_wts1_ref = adaptiveIntegrate!(asg1, integral_fcn1, verbose=true)
-# 	@info "" length(eval_dict1)
-# 	wts1_adapt = [identity(eval_dict1[final_pts1_ref[:,j]])*final_wts1_ref[j] for j in eachindex(final_wts1_ref)]
-# 	wts1_adapt /= sum(wts1_adapt)
-# 	pts1_adapt = Inverse(trimap0_adapt, zeros(0,size(final_pts1_ref,2)), final_pts1_ref)
-# 	# pts1_adapt, wts1_adapt = Utils.quadratureESSThresh(pts1_adapt, wts1_adapt)
-# 	@info "We keep $(length(wts1_adapt)) quadrature points"
-# end
-
 # ╔═╡ 452ed946-746d-484d-b732-5738378d91ab
 create_quad_fig(pts1_final, wts1_final, 1)
 
@@ -358,26 +359,6 @@ begin
 	L"$D_{KL}(\overline{S}_1^\sharp\eta\|\pi_1) = %$kl_1_to_1,\quad\quad D_{KL}(\overline{S}_1^\sharp\eta\|\pi_M) = %$kl_1_to_end$"
 end
 
-# ╔═╡ 04d34442-ceab-47d0-9db5-729268d6514f
-# begin
-# 	tol2 = 1e-3
-# 	temper_beta2 = 0.7
-# 	N_quad2 = 100
-# 	function integral_fcn2(x)
-# 		prefix = zeros(0,1)
-# 		x_mat = collect(reshape(x, :, 1))
-# 		pullback_x = Inverse(trimap1_comp_adapt, prefix, x_mat)
-# 		log_likelihood = -temper_beta2*observe(obs_interfaces[1], pullback_x[:])/(2obs_noise_var)
-# 		log_pullback = [0.]
-# 		Distributions.logpdf!(log_pullback, pullback_trimap1_adapt, pullback_x)
-# 		exp(log_likelihood - log_pullback[])
-# 	end
-# 	mset2 = MultiIndexing.CreateTotalOrder(dim, 2)
-# 	asg2 = AdaptiveSparseGrid(mset2, gausspatterson01_nested, tol=tol2, max_fcn_evals=N_quad2)
-# 	result2, eval_dict2, final_pts2_ref, final_wts2_ref = adaptiveIntegrate!(asg2, integral_fcn2, verbose=true)
-# 	@info "" length(eval_dict2)
-# end
-
 # ╔═╡ cef32097-7b5b-4b21-aa7d-d175f1143b96
 begin
 	N_eval2 = 75
@@ -401,194 +382,14 @@ begin
 	@info "Level 2 total evaluations: $(length(eval_dict2))"
 end
 
-# ╔═╡ 7791fca0-12a0-463b-a11b-81295269e1ea
-create_quad_fig(pts2, wts2, 2)
-
-# ╔═╡ 7bbb21af-80e5-4e35-a466-66fb58efc30a
-begin
-	tol3 = 1e-2
-	temper_beta3 = 1.0
-	N_eval3 = 75
-end
-
-# ╔═╡ eb27cdb1-a832-4d19-9c88-5567763f0f4f
-# begin
-# 	tol3 = 1e-6
-# 	temper_beta3 = 0.7
-# 	N_quad3=300 #typemax(Int)
-# 	function integral_fcn3(x)
-# 		prefix = zeros(0,1)
-# 		x_mat = collect(reshape(x, :, 1))
-# 		pullback_x = Inverse(trimap2_comp_adapt, prefix, x_mat)
-# 		log_likelihood = -temper_beta3*observe(obs_interfaces[2], pullback_x[:])/(2obs_noise_var)
-# 		log_pullback = [0.]
-# 		Distributions.logpdf!(log_pullback, pullback_trimap2_adapt, pullback_x)
-# 		# exp(log_pullback[]) < 1e-5 && return 0.
-# 		exp(log_likelihood - log_pullback[])
-# 	end
-# 	mset3 = MultiIndexing.CreateTotalOrder(dim, 1)
-# 	asg3 = AdaptiveSparseGrid(mset3, leja01_closed_nested_new, tol=tol3, max_fcn_evals=N_quad3)
-# 	result3, eval_dict3, final_pts3_ref, final_wts3_ref = adaptiveIntegrate!(asg3, integral_fcn3, verbose=true)
-# 	wts3_adapt = [identity(eval_dict3[final_pts3_ref[:,j]])*final_wts3_ref[j] for j in eachindex(final_wts3_ref)]
-# 	wts3_adapt /= sum(wts3_adapt)
-# 	pts3_adapt = Inverse(trimap2_comp_adapt, zeros(0,length(wts3_adapt)), final_pts3_ref)
-# 	@info "" length(eval_dict3)
-# end
-
-# ╔═╡ 636d8358-60a0-4e8b-88a9-049597c218c7
-# begin
-# 	maxIndices3 = mset3.maxDegrees .+ 1
-# 	mset_vis3 = fill(NaN, maxIndices3...)
-# 	for (j, midx) in enumerate(mset3)
-# 		mset_vis3[(midx .+ 1)...] = j
-# 	end
-# 	fig_mset3 = Figure(size=(600,500))
-# 	ax_mset3 = Axis(fig_mset3[1,1], aspect=1., title=L"Multi-index set for $\ell(3)$", xlabel=L"(\vec{\alpha}_k)_1", ylabel=L"(\vec{\alpha}_k)_2", xlabelsize=16, ylabelsize=16, titlesize=18)
-# 	hm_mset3 = heatmap!(0:maxIndices3[1]-1, 0:maxIndices3[2]-1, mset_vis3)
-# 	hidedecorations!(ax_mset3,label=false,ticklabels=false)
-# 	Colorbar(fig_mset3[1,2], hm_mset3, label=L"k", labelrotation=0, labelsize=16)
-# 	saveFigure("mset_vis3", fig_mset3)
-# 	fig_mset3
-# end
-
-# ╔═╡ ddcb2217-2fac-4995-bc09-af04387cc025
-# using Interpolations
-
-# ╔═╡ 03589c91-54c2-4cee-84bb-aca82708aad1
-# ╠═╡ disabled = true
-#=╠═╡
-begin
-	function bisect_inverse01(f, y; tol=1e-5)
-		lo, hi = 0., 1.
-		yprev, ynew = -Inf, Inf
-	    while hi - lo > tol && abs(yprev - ynew) > tol
-			yprev = ynew
-	        mid = (lo + hi) / 2
-			ynew = f(mid)
-	        ynew < y ? lo = mid : hi = mid
-	    end
-	    return (lo + hi) / 2
-	end;
-	true3 = exp.(log_true3)
-	true3_m1 = cumsum(sum(true3, dims=2)[:])
-	true3_m1 ./= true3_m1[end]
-	
-	true3_c1 = reduce(hcat, cumsum(true3[:,j])/sum(true3[:,j]) for j in axes(true3,2))
-	# true3_c1' ./= true3_c1[end,:]
-
-	_ff = Figure(size=(1100,500))
-	_ax1 = Axis(_ff[1,1], title=L"S_1")
-	_ax2 = Axis(_ff[1,2], title=L"S_2")
-	_NN = length(true3_m1)
-	lines!(_ax1, fine_grid, true3_m1)
-	_hh = heatmap!(_ax2, fine_grid, fine_grid, true3_c1)
-	Colorbar(_ff[1,3], _hh)
-	_ff
-	# lines(true3_c1[:,end-8])
-end;
-  ╠═╡ =#
-
-# ╔═╡ e98ecbb8-ad87-474c-b496-b81b6f85122a
-# ╠═╡ disabled = true
-#=╠═╡
-begin
-	_S1_interp = interpolate(fine_grid, true3_m1, SteffenMonotonicInterpolation())
-	_S2_interps = [interpolate(fine_grid, true3_c1[:,j], SteffenMonotonicInterpolation()) for j in 1:_NN]
-	function _S2_interp(x)
-		x1,x2 = x
-		cubic_spline_interpolation(fine_grid, map(int->int(x2), _S2_interps))(x1)
-	end
-	function _S2_interp_dx2(x)
-		x1,x2 = x
-		cubic_spline_interpolation(fine_grid, map(int->Interpolations.gradient(int,x2)[], _S2_interps))(x1)
-	end
-	_S_logdet = x->log(Interpolations.gradient(_S1_interp, x[1])[]) + log(_S2_interp_dx2(x))
-	_S_interp = x-> [_S1_interp(x[1]), _S2_interp(x)]
-	function _S_interp_inv(y)
-		x1 = bisect_inverse01(_S1_interp, y[1])
-		j1 = findmin(j->abs(fine_grid[j]-x1), 1:_NN)[2]
-		_S2_interp_x1 = _S2_interps[j1]
-		x2 = bisect_inverse01(_S2_interp_x1, y[2])
-		[x1, x2]
-	end
-	# _ref = rand(2,10000)
-	# _pullbacktrue = reduce(hcat, _S_interp_inv(_ref[:,j]) for j in axes(_ref,2))
-	# scatter(_pullbacktrue, color=(:red,0.1), axis=(;aspect=1., limits=(-0.01,1.01,-0.01,1.01)))
-	_S_pullback_eval = reshape(exp.(reduce(hcat, _S_logdet(x) for x in eachcol(fine_grid_mesh_mat))), :, _NN)
-	_fig_pullback = Figure(size=(1000,500))
-	_ax_pullback = Axis(_fig_pullback[1,1], aspect=1.)
-	_ax_eval = Axis(_fig_pullback[1,2], aspect=1.)
-	contourf!(_ax_eval, fine_grid, fine_grid, exp.(log_true3))
-	contourf!(_ax_pullback, fine_grid, fine_grid, _S_pullback_eval)
-	_fig_pullback
-end;
-  ╠═╡ =#
-
-# ╔═╡ 835eb14f-a094-4e71-a3e0-65085a254d89
-# ╠═╡ disabled = true
-#=╠═╡
-begin
-	_log_diff_S1_interp = cubic_spline_interpolation(fine_grid, log.(sum(true3,dims=2)/sum(true3))[:])
-	_log_diff_S2_interps = [cubic_spline_interpolation(fine_grid, log.(true3[:,j]/sum(true3[:,j]))) for j in 1:_NN]
-	function _log_diff_S_interp(x)
-		x1, x2 = x
-		y1 = _log_diff_S1_interp(x1)
-		y2s = [int(x2) for int in _log_diff_S2_interps]
-		y2_int = cubic_spline_interpolation(fine_grid, y2s)
-		y2 = y2_int(x1)
-		y1 + y2
-	end
-	approx_log_pullback_interp = reduce(hcat, _log_diff_S_interp(x) for x in eachcol(fine_grid_mesh_mat))
-	approx_log_pullback_interp = reshape(approx_log_pullback_interp, _NN, _NN)
-	contourf(fine_grid, fine_grid, approx_log_pullback_interp)
-end;
-  ╠═╡ =#
-
-# ╔═╡ 860b9ade-da8d-412b-b31c-2188095a79be
-# begin
-# 	tol4 = 1e-4
-# 	temper_beta4 = 0.9
-# 	function integral_fcn4(x)
-# 		prefix = zeros(0,1)
-# 		x_mat = collect(reshape(x, :, 1))
-# 		pullback_x = Inverse(trimap3_comp_adapt, prefix, x_mat)
-# 		log_likelihood = -temper_beta4*observe(obs_interfaces[3], pullback_x[:])/(2obs_noise_var)
-# 		log_pullback = [0.]
-# 		Distributions.logpdf!(log_pullback, pullback_trimap3_adapt, pullback_x)
-# 		exp(log_likelihood - log_pullback[])
-# 	end
-# 	mset4 = MultiIndexing.CreateTotalOrder(dim, 1)
-# 	asg4 = AdaptiveSparseGrid(mset4, gausspatterson01_nested, tol=tol4)
-# 	result4, eval_dict4, final_pts4_ref, final_wts4_ref = adaptiveIntegrate!(asg4, integral_fcn4, verbose=true)
-# 	@info "" length(eval_dict4)
-# 	wts4_adapt = [eval_dict4[final_pts4_ref[:,j]]*final_wts4_ref[j] for j in eachindex(final_wts4_ref)]
-# 	wts4_adapt /= sum(wts4_adapt)
-# 	pts4_adapt = Inverse(trimap3_comp_adapt, zeros(0,length(wts4_adapt)), final_pts4_ref)
-# end
-
-# ╔═╡ a011be1b-bd07-4a65-9424-0e9a35b54cd9
-begin
-	tol4 = 1e-2
-	temper_beta4 = 1.0
-	N_eval4 = 30
-end
-
-# ╔═╡ bde8d934-6085-46cb-9f46-6dac468e678a
-function max_ESS(pts, wts, rev=true)
-	sp_wts = sortperm(wts; rev)
-	wts_view = j->@view(wts[sp_wts[j:end]])
-	ESS_calcs = map(j->sum(wts_view(j))^2/sum(abs2, wts_view(j)), 1:length(wts))
-	j_start = findmax(ESS_calcs)[2]
-	pts_final = pts[:,sp_wts[j_start:end]]
-	wts_final = wts[  sp_wts[j_start:end]]
-	pts_final, wts_final
-end
-
 # ╔═╡ f43daf73-5611-4d4f-863a-f93f3839cce6
 pts2_final, wts2_final = max_ESS(pts2, wts2)
 
 # ╔═╡ efab3887-e629-4b9b-9508-7a4162663267
 create_quad_fig(pts2_final, wts2_final, 2)
+
+# ╔═╡ 7791fca0-12a0-463b-a11b-81295269e1ea
+create_quad_fig(pts2, wts2, 2)
 
 # ╔═╡ f0c59ffb-4aac-4fa4-bb0f-b15215a57cc0
 begin
@@ -611,6 +412,13 @@ begin
 	kl_2_to_2 = calculate_reverse_KL(pullback_trimap2, reference_quad_points[1], reference_quad_weights[1], reference_quad_evals[1], temper_beta2, obs_noise_var, target_zero_tol=Inf)
 	kl_2_to_end = calculate_reverse_KL(pullback_trimap2, reference_quad_points[end], reference_quad_weights[end], reference_quad_evals[end], 1., obs_noise_var, target_zero_tol=Inf)
 	L"$D_{KL}(\overline{S}_2^\sharp\eta\|\pi_2) = %$kl_2_to_2,\quad\quad D_{KL}(\overline{S}_2^\sharp\|\pi_M) = %$kl_2_to_end$"
+end
+
+# ╔═╡ 7bbb21af-80e5-4e35-a466-66fb58efc30a
+begin
+	tol3 = 1e-2
+	temper_beta3 = 1.0
+	N_eval3 = 75
 end
 
 # ╔═╡ efd98244-40f0-48d7-8b59-f1392007147c
@@ -653,6 +461,54 @@ begin
 	kl_3_to_3 = calculate_reverse_KL(pullback_trimap3, reference_quad_points[2], reference_quad_weights[2], reference_quad_evals[2], temper_beta3, obs_noise_var, target_zero_tol=Inf)
 	kl_3_to_end = calculate_reverse_KL(pullback_trimap3, reference_quad_points[end], reference_quad_weights[end], reference_quad_evals[end], 1., obs_noise_var, target_zero_tol=Inf)
 	L"$D_{KL}(\overline{S}_3^\sharp\eta\|\pi_3) = %$kl_3_to_3,\quad\quad D_{KL}(\overline{S}_3^\sharp\|\pi_M) = %$kl_3_to_end$"
+end
+
+# ╔═╡ 8a31fffa-2f2e-4f17-8d8f-05489ab636c0
+begin
+	log_true_dist = -reference_quad_evals[end]/(2obs_noise_var)
+	true_dist = exp.(log_true_dist)
+	normalizing_const_true_dist = true_dist'*reference_quad_weights[end]
+	true_dist .*= reference_quad_weights[end]/normalizing_const_true_dist
+	reshape_ref_quad = A->reshape(A, Int(sqrt(length(reference_quad_evals[end]))),:)
+	ref_quad_pts_1,ref_quad_pts_2 = [reshape_ref_quad(reference_quad_points[end][j,:]) for j in 1:2]
+	ref_quad_true_dist_wts_mat = reshape_ref_quad(true_dist)
+	ref_quad_wts = reshape_ref_quad(reference_quad_weights[end])
+	ref_quad_pts_1d = ref_quad_pts_1[:,1]
+	ref_quad_true_dist_wts_1d = sum(ref_quad_true_dist_wts_mat, dims=2)[:]
+	ref_quad_cdf_1d = cumsum(ref_quad_true_dist_wts_1d)
+	ref_quad_cdf_2d = cumsum(ref_quad_true_dist_wts_mat, dims=1)
+	ref_quad_cdf_2d = reduce(hcat, col/col[end] for col in eachcol(ref_quad_cdf_2d))
+end;
+
+# ╔═╡ 03589c91-54c2-4cee-84bb-aca82708aad1
+function bisect_inverse01(f, y; tol=1e-5, _min = 0., _max = 1.)
+	lo, hi = 0., 1.
+	yprev, ynew = -Inf, Inf
+	while hi - lo > tol && abs(yprev - ynew) > tol
+		yprev = ynew
+		mid = (lo + hi) / 2
+		
+		if mid < _min || mid > _max
+			return mid
+		end
+		
+		ynew = f(mid)
+		if ynew < y
+			lo = mid
+		elseif ynew > y
+			hi = mid
+		else
+			break
+		end
+	end
+	(lo + hi) / 2
+end
+
+# ╔═╡ a011be1b-bd07-4a65-9424-0e9a35b54cd9
+begin
+	tol4 = 1e-2
+	temper_beta4 = 1.0
+	N_eval4 = 30
 end
 
 # ╔═╡ 632ce14b-f8e3-430a-9981-72d461968eab
@@ -817,18 +673,106 @@ begin
 	md"Create $\overline{S}_6 = \overline{S}_5\circ S_6$"
 end
 
+# ╔═╡ 8893e8c5-978f-4fc1-80ca-1be215fcca5e
+begin
+	trimap6_evals_1d = Evaluate(trimap6_comp, [ref_quad_pts_1d'; zeros(1,length(ref_quad_pts_1d))])[1,:]
+	trimap6_evals_2d = reshape(Evaluate(trimap6_comp, reference_quad_points[end])[2,:], length(ref_quad_cdf_1d),:)
+end;
+
+# ╔═╡ 6831b9d1-0477-44f1-9048-774c5015aa3f
+begin
+	_ff = Figure(size=(1500,500))
+	_ax_1d = Axis(_ff[1,1], title=L"Evaluation of first map component$ $", xlabel=L"\theta_1", aspect=1., limits=(0.,1.,0.,1.))
+	_NN = length(ref_quad_cdf_1d)
+	lines!(_ax_1d, ref_quad_pts_1d, ref_quad_cdf_1d, linewidth=3, label=L"[S_{itp}]_1(\theta_1)")
+	lines!(_ax_1d, ref_quad_pts_1d, trimap6_evals_1d, linewidth=3, linestyle=:dash, label=L"[S_{rat}]_1(\theta_1)")
+	axislegend(position=:lt)
+	
+	_ax_2d_itp = Axis(_ff[1,2], title=L"Evaluation of $[S_{itp}]_2$", aspect=1., limits=(0.,1.,0.,1.), xlabel=L"\theta_1", ylabel=L"\theta_2")
+	_hh_itp = contourf!(_ax_2d_itp, ref_quad_pts_1d, ref_quad_pts_1d, ref_quad_cdf_2d')
+	hlines!(_ax_2d_itp, 0.5, linestyle=:dot, linewidth=4, color=:white)
+	Colorbar(_ff[1,3], _hh_itp, label=L"[S_{itp}]_2")
+	
+	_ax_2d_rat = Axis(_ff[1,4], title=L"Evaluation of $[S_{rat}]_2$", aspect=1., limits=(0.,1.,0.,1.), xlabel=L"\theta_1", ylabel=L"\theta_2")
+	_hh_rat = contourf!(_ax_2d_rat, ref_quad_pts_1d, ref_quad_pts_1d, trimap6_evals_2d)
+	hlines!(_ax_2d_rat, 0.5, linestyle=:dot, linewidth=4, color=:white)
+	Colorbar(_ff[1,5], _hh_rat, label=L"[S_{rat}]_2")
+	_ff
+end
+
+# ╔═╡ e98ecbb8-ad87-474c-b496-b81b6f85122a
+begin
+	extend_pts = a->[0.;a;1.]
+	pts_1d_ext = extend_pts(ref_quad_pts_1d)
+	_S1_interp = interpolate(ref_quad_pts_1d, ref_quad_cdf_1d, SteffenMonotonicInterpolation())
+	_S2_interps = [interpolate(ref_quad_pts_1d, ref_quad_cdf_2d[:,j], SteffenMonotonicInterpolation()) for j in 1:_NN]
+	function _S2_interp(x)
+		x1,x2 = x
+		x1, x2 = clamp.(x, extrema(ref_quad_pts_1d)...)
+		itp2 = interpolate((ref_quad_pts_1d,), map(itp->itp(x2), _S2_interps), Gridded(Linear()))
+		itp2(x1)
+	end
+	function _S2_interp_dx2(x)
+		x1, x2 = clamp.(x, extrema(ref_quad_pts_1d)...)
+		grad_interp_points = map(itp->Interpolations.gradient(itp,x2)[], _S2_interps)
+		interpolate((ref_quad_pts_1d,), grad_interp_points, Gridded(Linear()))(x1)
+	end
+	_S_logdet = x->log(Interpolations.gradient(_S1_interp, x[1])[]) + log(_S2_interp_dx2(x))
+	_S_interp = x-> [_S1_interp(x[1]), _S2_interp(x)]
+	function _S_interp_inv(y)
+		_min, _max = extrema(ref_quad_pts_1d)
+		x1 = bisect_inverse01(_S1_interp, y[1]; _min, _max)
+		_S2_interp_x1 = x2 -> _S2_interp([x1, x2])
+		x2 = bisect_inverse01(_S2_interp_x1, y[2]; _min, _max)
+		[x1, x2]
+	end
+end
+
+# ╔═╡ bf772304-c0b1-4dc3-bb59-17168c7749c6
+ff,_,_ = lines(ref_quad_pts_1d, ref_quad_cdf_2d[end÷2,:], label=L"[S_{itp}(\theta_1,\ 0.5)]_2", linewidth=3, axis=(;aspect=1., xlabel=L"\theta_1", title=L"Slice of second map components$ $"), figure=(;size=(500,500))); lines!(ref_quad_pts_1d, trimap6_evals_2d[:,end÷2], linewidth=3, linestyle=:dash, label=L"[S_{rat}(\theta_1,\ 0.5)]_2"); axislegend();ff
+
+# ╔═╡ af6181cc-d933-4926-a7a6-4e39f201b99c
+begin
+	_S_pullback_eval = exp.(reduce(hcat, _S_logdet(x) for x in eachcol(reference_quad_points[end])))[:]
+	_trimap6_pullback_eval = zero(reference_quad_weights[end])
+	Distributions.pdf!(_trimap6_pullback_eval, pullback_trimap6, reference_quad_points[end])
+	_fig_pullback = Figure(size=(1000,1000))
+	_ax_pullback = Axis(_fig_pullback[1,1], aspect=1., title=L"Pullback $S_{itp}^\sharp\eta$", xlabel=L"\theta_1", ylabel=L"\theta_2")
+	_ax_pullback6 = Axis(_fig_pullback[2,1], aspect=1., title=L"Pullback $S_{rat}^\sharp\eta$", xlabel=L"\theta_1", ylabel=L"\theta_2")
+	_ax_eval = Axis(_fig_pullback[1,2], aspect=1., title=L"True distribution$ $", xlabel=L"\theta_1", ylabel=L"\theta_2")
+	_ax_fine_grid = Axis(_fig_pullback[2,2], aspect=1., title=L"True distribution on uniform grid$ $", xlabel=L"\theta_1", ylabel=L"\theta_2")
+	reference_quad_points_x,reference_quad_points_y = collect.(eachrow(reference_quad_points[end]))
+	contourf!(_ax_eval, reference_quad_points_x, reference_quad_points_y, exp.(true_dist))
+	contourf!(_ax_pullback, reference_quad_points_x, reference_quad_points_y, _S_pullback_eval)
+	contourf!(_ax_pullback6, reference_quad_points_x, reference_quad_points_y, _trimap6_pullback_eval)
+	contourf!(_ax_fine_grid, fine_grid_mesh_mat[1,:], fine_grid_mesh_mat[2,:], exp.(-fine_grid_obs[end][:]/(2obs_noise_var)))
+	_fig_pullback
+end
+
 # ╔═╡ 25a6a806-e46a-4c3d-8a1b-07c8554d0796
 create_comparison_plot(fine_grid, fine_grid_mesh_mat, pullback_trimap6, temper_beta6, fine_grid_obs[3], obs_noise_var, 6)
 
 # ╔═╡ d842acff-06b4-4011-8c75-fbfd0aeebe6b
 begin
-	kl_6_to_6 = calculate_reverse_KL(pullback_trimap6, reference_quad_points[3], reference_quad_weights[3], reference_quad_evals[3], temper_beta6, obs_noise_var, target_zero_tol=Inf)
-	kl_6_to_end = calculate_reverse_KL(pullback_trimap6, reference_quad_points[end], reference_quad_weights[end], reference_quad_evals[end], 1., obs_noise_var, target_zero_tol=Inf)
+	kl_6_to_6 = calculate_reverse_KL(pullback_trimap6, reference_quad_points[3], reference_quad_weights[3], reference_quad_evals[3], temper_beta6, obs_noise_var, target_zero_tol=0.)
+	kl_6_to_end = calculate_reverse_KL(pullback_trimap6, reference_quad_points[end], reference_quad_weights[end], reference_quad_evals[end], 1., obs_noise_var, target_zero_tol=0.)
 	L"$D_{KL}(\overline{S}_6^\sharp\eta\|\pi_6) = %$kl_6_to_6,\quad\quad D_{KL}(\overline{S}_6^\sharp\|\pi_M) = %$kl_6_to_end$"
 end
 
 # ╔═╡ 582e5fca-9a4d-4d28-8d3f-69ed45570de2
 approx_sample = Inverse(trimap6_comp, zeros(0,5000), rand(rng, 2, 5000)); approx_mean = mean(approx_sample, dims=2)
+
+# ╔═╡ 17909d38-c42b-4215-874b-1b929405655a
+begin
+	interp_samps_ref = rand(rng, dim, 5000)
+	interp_samps_pullback = reduce(hcat, _S_interp_inv(s) for s in eachcol(interp_samps_ref))
+	fig_itp_rat_pullback = Figure(size=(1000,500))
+	ax_itp_rat_pullback_itp = Axis(fig_itp_rat_pullback[1,1], aspect=1., limits=(0.,1.,0.,1.), title=L"Sampling $S_{itp}^\sharp\eta$", xlabel=L"\theta_1", ylabel=L"\theta_2")
+	scatter!(interp_samps_pullback, color=(:red,0.2))
+	ax_itp_rat_pullback_rat = Axis(fig_itp_rat_pullback[1,2], aspect=1., limits=(0.,1.,0.,1.), title=L"Sampling $S_{rat}^\sharp\eta$", xlabel=L"\theta_1", ylabel=L"\theta_2")
+	scatter!(approx_sample, color=(:blue,0.2))
+	fig_itp_rat_pullback
+end
 
 # ╔═╡ 22290f32-f679-4dce-ae73-0cf79e2c3f5a
 begin
@@ -844,15 +788,18 @@ end
 
 # ╔═╡ 14c18e8c-859e-4247-bdcb-9db24b38b031
 begin
-	fig_generated_samps3 = scatter(approx_sample, color=(:red,0.15), axis=(;aspect=1., title=L"Samples of $\overline{S}_4^\sharp\eta$", titlesize=18, limits=(0.,1.,0.,1.)), figure=(;size=(500,500)))
-	saveFigure("pullback_samples4", fig_generated_samps3)
-	fig_generated_samps3
+	fig_generated_samps6 = scatter(approx_sample, color=(:red,0.15), axis=(;aspect=1., title=L"Samples of $\overline{S}_6^\sharp\eta$", titlesize=18, limits=(0.,1.,0.,1.)), figure=(;size=(500,500)))
+	saveFigure("pullback_samples6", fig_generated_samps6)
+	fig_generated_samps6
 end
 
 # ╔═╡ 3e976b48-491c-4554-96e2-35cf13197c5b
-md"""## Results
-We now see very good posterior estimation, and we have only used $(length(eval_dict0)) + $(length(eval_dict1)) + $(length(eval_dict2)) + $(length(eval_dict3)) + $(length(eval_dict4)) = $(length(eval_dict0)+length(eval_dict1)+length(eval_dict2)+length(eval_dict3)+length(eval_dict4)) PDE evaluations
-"""
+begin
+	num_evals = length.([eval_dict0, eval_dict1, eval_dict2, eval_dict3, eval_dict4, eval_dict5, eval_dict6])
+	num_evals_str = join(string.(num_evals), " + ")
+	num_evals_total = sum(num_evals)
+	md"### We use a total of $num_evals_str = $num_evals_total function evaluations"
+end
 
 # ╔═╡ Cell order:
 # ╠═22fb1cb2-332b-11ef-017d-e75635663ecc
@@ -884,13 +831,11 @@ We now see very good posterior estimation, and we have only used $(length(eval_d
 # ╠═5b437ad9-d58b-4252-a1cb-9211ae0e49db
 # ╠═bf3ca160-5de3-4de7-aa83-73ecf68a4d60
 # ╠═d6810a22-d2ed-46fa-8434-b460592f6dd6
-# ╟─a1201aac-48fe-4195-ba14-6a7b9fa453cf
 # ╟─452ed946-746d-484d-b732-5738378d91ab
 # ╠═62637eb1-41d3-4daa-8a6c-078301a0ee78
 # ╠═cdaac40f-8f56-4e98-a4ff-17c415a51e57
 # ╠═3bc30339-01a0-4752-9f37-d4626fea575d
 # ╟─45225b92-8718-4e51-926e-62ab0c453a93
-# ╟─04d34442-ceab-47d0-9db5-729268d6514f
 # ╠═cef32097-7b5b-4b21-aa7d-d175f1143b96
 # ╠═fc9ea862-08b0-47aa-9e08-16dece44dcf2
 # ╠═f43daf73-5611-4d4f-863a-f93f3839cce6
@@ -903,18 +848,20 @@ We now see very good posterior estimation, and we have only used $(length(eval_d
 # ╠═7bbb21af-80e5-4e35-a466-66fb58efc30a
 # ╠═efd98244-40f0-48d7-8b59-f1392007147c
 # ╠═adc6f75f-c0ba-443d-8b5e-f0b49bd8302e
-# ╟─eb27cdb1-a832-4d19-9c88-5567763f0f4f
-# ╟─636d8358-60a0-4e8b-88a9-049597c218c7
 # ╟─502e320c-ebfe-476f-94a7-6997e938eb45
 # ╠═62496bbe-095e-4acf-8023-4a96633e7ac2
 # ╠═5e236f5b-54ab-4e42-837b-61464579a52d
 # ╠═abf62fed-9bcc-4d72-8cbc-0fba90009a95
-# ╠═796f33d1-edce-48a4-b0f6-107c0a395b84
-# ╟─ddcb2217-2fac-4995-bc09-af04387cc025
-# ╟─03589c91-54c2-4cee-84bb-aca82708aad1
-# ╟─e98ecbb8-ad87-474c-b496-b81b6f85122a
-# ╟─835eb14f-a094-4e71-a3e0-65085a254d89
-# ╟─860b9ade-da8d-412b-b31c-2188095a79be
+# ╟─796f33d1-edce-48a4-b0f6-107c0a395b84
+# ╠═fb60ce7c-5f68-4d0c-956f-6261645d3adc
+# ╠═8a31fffa-2f2e-4f17-8d8f-05489ab636c0
+# ╠═8893e8c5-978f-4fc1-80ca-1be215fcca5e
+# ╠═03589c91-54c2-4cee-84bb-aca82708aad1
+# ╠═e98ecbb8-ad87-474c-b496-b81b6f85122a
+# ╟─6831b9d1-0477-44f1-9048-774c5015aa3f
+# ╟─bf772304-c0b1-4dc3-bb59-17168c7749c6
+# ╟─af6181cc-d933-4926-a7a6-4e39f201b99c
+# ╟─17909d38-c42b-4215-874b-1b929405655a
 # ╠═a011be1b-bd07-4a65-9424-0e9a35b54cd9
 # ╠═632ce14b-f8e3-430a-9981-72d461968eab
 # ╠═d4f7d6a6-a401-4f39-bb65-67a3bfe9f972
@@ -942,5 +889,5 @@ We now see very good posterior estimation, and we have only used $(length(eval_d
 # ╟─d842acff-06b4-4011-8c75-fbfd0aeebe6b
 # ╠═582e5fca-9a4d-4d28-8d3f-69ed45570de2
 # ╠═22290f32-f679-4dce-ae73-0cf79e2c3f5a
-# ╠═14c18e8c-859e-4247-bdcb-9db24b38b031
+# ╟─14c18e8c-859e-4247-bdcb-9db24b38b031
 # ╟─3e976b48-491c-4554-96e2-35cf13197c5b

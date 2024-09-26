@@ -66,27 +66,6 @@ begin
 	md"### Initialize MrHyDE models"
 end
 
-# ╔═╡ c062f0ea-4a7c-4148-95dd-2944b1aae86c
-begin
-	fine_grid = 0.:0.025:1.
-	fine_grid_obs = Vector{Matrix{Float64}}(undef, length(obs_interfaces))
-	fine_grid_mesh = [fine_grid[[idx[1],idx[2]]] for idx in CartesianIndices((1:length(fine_grid),1:length(fine_grid)))]
-	fine_grid_mat = collect(fine_grid')
-	fine_grid_mesh_mat = reduce(hcat, fine_grid_mesh)
-	fine_grid_obs = nothing
-	if use_serialized
-		@load joinpath(serial_prefix,"fine_grid_obs.jld2") fine_grid_obs
-	else
-		fine_grid_obs = [zeros(length(fine_grid_mesh)) for _ in eachindex(obs_interfaces)]
-		@progress for idx in CartesianIndices((1:length(fine_grid_mesh), 1:length(obs_interfaces)))
-			fine_grid_obs[idx[2]][idx[1]] = observe(obs_interfaces[idx[2]], fine_grid_mesh[idx[1]])
-		end
-		fine_grid_obs = map(mat->reshape(mat, length(fine_grid), length(fine_grid)), fine_grid_obs)
-		@save joinpath(serial_prefix,"fine_grid_obs.jld2") fine_grid_obs
-	end
-	md"""### Evaluate the likelihoods on a fine grid"""
-end
-
 # ╔═╡ 3efe2ea4-fc2f-4da4-8b80-d6bac6142b2c
 begin
 	reference_quad_points = Matrix{Float64}[]
@@ -132,7 +111,29 @@ begin
 			(logpdf_target[i] - log_normalizing_const - logpdf_trimap[i])*target_quad_wts[i]
 		end
 	end
+	function calculate_reverse_KL_targets(ref_quad_wts, model_evals_num, model_evals_den, temper_beta)
 	md"### Create the reference quadrature for calculating KL divergence"
+end
+
+# ╔═╡ c062f0ea-4a7c-4148-95dd-2944b1aae86c
+begin
+	fine_grid = 0.:0.025:1.
+	fine_grid_obs = Vector{Matrix{Float64}}(undef, length(obs_interfaces))
+	fine_grid_mesh = [fine_grid[[idx[1],idx[2]]] for idx in CartesianIndices((1:length(fine_grid),1:length(fine_grid)))]
+	fine_grid_mat = collect(fine_grid')
+	fine_grid_mesh_mat = reduce(hcat, fine_grid_mesh)
+	fine_grid_obs = nothing
+	if use_serialized
+		@load joinpath(serial_prefix,"fine_grid_obs.jld2") fine_grid_obs
+	else
+		fine_grid_obs = [zeros(length(fine_grid_mesh)) for _ in eachindex(obs_interfaces)]
+		@progress for idx in CartesianIndices((1:length(fine_grid_mesh), 1:length(obs_interfaces)))
+			fine_grid_obs[idx[2]][idx[1]] = observe(obs_interfaces[idx[2]], fine_grid_mesh[idx[1]])
+		end
+		fine_grid_obs = map(mat->reshape(mat, length(fine_grid), length(fine_grid)), fine_grid_obs)
+		@save joinpath(serial_prefix,"fine_grid_obs.jld2") fine_grid_obs
+	end
+	md"""### Evaluate the likelihoods on a fine grid"""
 end
 
 # ╔═╡ d3f44f09-1ca6-47c6-b649-a4bf0b1fa22b
@@ -196,30 +197,47 @@ begin
 	end
 	function create_quad_fig(pts, wts, level::Int, markerscale=30)
 		fig = Figure(size=(600,500))
-		ax = Axis(fig[1,1], limits=(0.,1.,0.,1.), xlabel=L"\theta_1", ylabel=L"\theta_2", title=L"Adapted Training Quadrature, $\ell(%$level)$", aspect=1.)
+		ax = Axis(fig[1,1], limits=(0.,1.,0.,1.), xlabel=L"\theta_1", ylabel=L"\theta_2", title=L"Training Quadrature, $\ell(%$level)$", aspect=1.)
 		sc = scatter!(pts, color=wts, markersize=markerscale*sqrt.(abs.(wts)/maximum(abs.(wts))))
 		Colorbar(fig[1,2], sc)
 		saveFigure("quad$level", fig)
 		fig
 	end
-	function create_comparison_plot(grid1d, grid_mesh, pullback_dist, temper_beta, grid_obs, noise_var, level)
+	function get_normalizing_const(quad_evals, quad_weights, temper_beta, noise_var)
+		sum(quad_weights .* exp.(-temper_beta*quad_evals/(2noise_var)))
+	end
+	function create_comparison_plot(grid1d, grid_mesh, pullback_dist, temper_beta, grid_obs, noise_var, level, normalizing_const; levels = 15)
 		pullback_logpdf = zeros(size(grid_mesh,2))
 		logpdf!(pullback_logpdf, pullback_dist, grid_mesh)
 		pullback_logpdf = reshape(pullback_logpdf, length(grid1d), :)
-		log_true = -temper_beta*grid_obs/(2noise_var)
+		log_true = -temper_beta*grid_obs/(2noise_var) .- log(normalizing_const)
 	
 		fig = Figure(size=(1400,500))
 		default_kwargs = (;aspect=1., limits = (0.,1.,0.,1.), xlabel = L"\theta_1")
 		ax1 = Axis(fig[1,1], title=L"\overline{S}_%$level^\sharp\eta", ylabel=L"\theta_2"; default_kwargs...)
 		ax2 = Axis(fig[1,2], title=L"\pi_%$level"; default_kwargs...)
 		ax_logratio = Axis(fig[1,3], title=L"\log\pi_%$level - \log\overline{S}_%$level^\sharp\eta"; default_kwargs...)
-		contourf!(ax1, grid1d, grid1d, exp.(pullback_logpdf))
-		contourf!(ax2, grid1d, grid1d, exp.(log_true))
-		contourf!(ax_logratio, grid1d, grid1d, log_true - pullback_logpdf)
+		pullback_pdf = exp.(pullback_logpdf)
+		true_pdf = exp.(log_true)
+		colorrange = extrema(reduce(vcat, [extrema(p)...] for p in [true_pdf, pullback_pdf]))
+		log_ratio = log_true - pullback_logpdf
+		log_ratio_01 = -(log_ratio .- minimum(log_ratio))/(-(extrema(log_ratio)...))
+		log_ratio = -log_ratio_01*-(colorrange...) .+ colorrange[1]
+		levels = range(colorrange..., length=levels)
+		Colorbar(fig[1,4]; colorrange)
+		contourf!(ax1, grid1d, grid1d, pullback_pdf; levels)
+		contourf!(ax2, grid1d, grid1d, true_pdf; levels)
+		contourf!(ax_logratio, grid1d, grid1d, log_ratio; levels)
 		saveFigure("pullback$level", fig)
 		fig
 	end
 	md"### Add assorted plotting functions"
+end
+
+# ╔═╡ bd496180-7033-4126-ace8-10a39f82057f
+begin
+	_tt = (1,2,3)
+	extrema(_tt)
 end
 
 # ╔═╡ bbeaa96d-0a03-44ee-9992-a8dff7dc05aa
@@ -302,7 +320,10 @@ end;
 pullback_trimap0 = Utils.PullbackDistribution(trimap0, ref_distribution)
 
 # ╔═╡ 3b2fcfe8-8ecc-4e43-a143-68482a6cd9cd
-create_comparison_plot(fine_grid, fine_grid_mesh_mat, pullback_trimap0, temper_beta0, fine_grid_obs[1], obs_noise_var, 0)
+begin
+	norm_const0 = get_normalizing_const(reference_quad_evals[1], reference_quad_weights[1], temper_beta0, obs_noise_var)
+	create_comparison_plot(fine_grid, fine_grid_mesh_mat, pullback_trimap0, temper_beta0, fine_grid_obs[1], obs_noise_var, 0, norm_const0)
+end
 
 # ╔═╡ 131f4954-9433-4929-8010-713ded498180
 begin
@@ -352,7 +373,10 @@ begin
 end
 
 # ╔═╡ 623ca954-8ab4-43ec-8970-f799c77762ab
-create_comparison_plot(fine_grid, fine_grid_mesh_mat, pullback_trimap1, temper_beta1, fine_grid_obs[1], obs_noise_var, 1)
+begin
+	norm_const1 = get_normalizing_const(reference_quad_evals[1], reference_quad_weights[1], temper_beta1, obs_noise_var)
+	create_comparison_plot(fine_grid, fine_grid_mesh_mat, pullback_trimap1, temper_beta1, fine_grid_obs[1], obs_noise_var, 1, norm_const1)
+end
 
 # ╔═╡ 9cf24957-0938-433c-9b3a-b59595715194
 begin
@@ -414,7 +438,10 @@ begin
 end
 
 # ╔═╡ 419c401d-fbaf-437a-8331-2d167bea05bd
-create_comparison_plot(fine_grid, fine_grid_mesh_mat, pullback_trimap2, temper_beta2, fine_grid_obs[2], obs_noise_var, 2)
+begin
+	norm_const2 = get_normalizing_const(reference_quad_evals[2], reference_quad_weights[2], temper_beta2, obs_noise_var)
+	create_comparison_plot(fine_grid, fine_grid_mesh_mat, pullback_trimap2, temper_beta2, fine_grid_obs[2], obs_noise_var, 2, norm_const2)
+end
 
 # ╔═╡ 3f9e5dba-49e7-4d38-9489-e6b120a5fb1c
 begin
@@ -484,7 +511,21 @@ begin
 end
 
 # ╔═╡ 84b5e086-001a-4ebd-953f-8f20f2efcb84
-create_comparison_plot(fine_grid, fine_grid_mesh_mat, pullback_trimap3, temper_beta3, fine_grid_obs[3], obs_noise_var, 3)
+begin
+	norm_const3 = get_normalizing_const(reference_quad_evals[3], reference_quad_weights[3], temper_beta3, obs_noise_var)
+	create_comparison_plot(fine_grid, fine_grid_mesh_mat, pullback_trimap3, temper_beta3, fine_grid_obs[3], obs_noise_var, 3, norm_const3)
+end
+
+# ╔═╡ a44ccd5f-6f4e-4c19-95db-179788551888
+begin
+	log_truth3 = (-fine_grid_obs[3]/obs_noise_var)[:] .- log(norm_const3)
+	log_pullback3 = zeros(size(fine_grid_mesh_mat,2))
+	logpdf!(log_pullback3, pullback_trimap3, fine_grid_mesh_mat)
+	kl_pointwise3 = reshape((log_truth3 - log_pullback3).*exp.(log_truth3), length(fine_grid),:)
+	_ff,_,_cf = contourf(fine_grid, fine_grid, kl_pointwise3, axis=(;aspect=1.))
+	Colorbar(_ff[1,2], _cf)
+	_ff
+end
 
 # ╔═╡ 99334089-148f-4aa3-b003-28a851181b1a
 begin
@@ -500,7 +541,7 @@ N_pullback3 = 2000; samples_pullback3 = Inverse(trimap3_comp, zeros(0, N_pullbac
 scatter(samples_pullback3, color=(:black, 0.1), markersize=14, axis=(;aspect=1.,limits=(0.,1.,0.,1.), xlabel=L"\theta_1", ylabel=L"\theta_2", title=L"Samples of pullback $\overline{S}_3^\sharp\eta$"), figure=(;size=(500,500)))
 
 # ╔═╡ eaaddd88-fe1d-4c70-9995-51eea31a8ac7
-mean(x->x.^2, samples_pullback3, dims=2)[:], (pts3_final.^2)*wts3_final, ref_mean
+mean(x->x, samples_pullback3, dims=2)[:], (pts3_final)*wts3_final, ref_mean
 
 # ╔═╡ 4872931a-ffd0-4289-ad55-5f62598070ee
 begin
@@ -508,27 +549,6 @@ begin
 	num_evals_str = join(string.(num_evals), " + ")
 	num_evals_total = sum(num_evals)
 	md"### We use a total of $num_evals_str = $num_evals_total function evaluations"
-end
-
-# ╔═╡ f368576f-86e5-4b7b-90b6-c77719329c1a
-md"""### Visualizing the adapted quadrature's multi-index set
-
-The color roughly corresponds to which step of the adaptive quadrature the multi-index was added in"""
-
-# ╔═╡ 35421772-751f-4d29-869a-d7f0ddf86638
-begin
-	maxIndices0 = mset0.maxDegrees .+ 1
-	mset_vis0 = fill(NaN, maxIndices0...)
-	for (j, midx) in enumerate(mset0)
-		mset_vis0[(midx .+ 1)...] = j
-	end
-	fig_mset0 = Figure(size=(600,500))
-	ax_mset0 = Axis(fig_mset0[1,1], aspect=1., title=L"Multi-index set for $\ell(0)$", xlabel=L"(\vec{\alpha}_k)_1", ylabel=L"(\vec{\alpha}_k)_2", xlabelsize=16, ylabelsize=16, titlesize=18)
-	hm_mset0 = heatmap!(0:maxIndices0[1]-1, 0:maxIndices0[2]-1, mset_vis0)
-	hidedecorations!(ax_mset0,label=false,ticklabels=false)
-	Colorbar(fig_mset0[1,2], hm_mset0, label=L"k", labelrotation=0, labelsize=16)
-	saveFigure("mset_vis0", fig_mset0)
-	fig_mset0
 end
 
 # ╔═╡ a21d0607-abdc-457a-9cfe-8656c7854f67
@@ -544,26 +564,8 @@ where $\|\cdot\|_2$ is the Euclidean norm. In sampling, this is ideally 1. Howev
 As a diagnostic for "outliers" in the quadrature scheme, we sort the quadrature rule such that $|w^{(k)}| > |w^{(k+1)}|$ for all $k=1,\ldots,N-1$. Then, we calculate $\widetilde{E}_k = \mathrm{ESS}[\mathbf{w}_{1:k}]$ as the ESS for the largest $k$ weights. Then, we calculate $E_k = \widetilde{E}_k/E_N$ as the effective sample size for the first $k$ weights relative to using the entire quadrature rule. Finally, we define a $\varepsilon_{\mathrm{ESS}}$ and take the smallest $N_{\mathrm{ESS}}\leq N$ such that $|1-E_{N_{\mathrm{ESS}}}|<\varepsilon_{\mathrm{ESS}}$. Define a new quadrature rule as the $N_{\mathrm{ESS}}$ points and weights with largest weight (note that any negative weights are squares, so this is just about magnitude).
 """
 
-# ╔═╡ 2169a9ee-8894-4793-a6e1-1d4e1f403973
-begin
-	wts0_adapt = [exp(eval_dict0[final_pts0[:,j]])*final_wts0[j] for j in axes(final_pts0,2)]
-	wts0_adapt /= sum(wts0_adapt)
-	pts0_adapt = final_pts0
-	# pts0_adapt, wts0_adapt = Utils.quadratureESSThresh(final_pts0, wts0_adapt)
-end;
-
 # ╔═╡ 4d88b7f1-7a7e-4ba8-a2a6-a77b899da795
 md"The remaining points and weights are shown below"
-
-# ╔═╡ da926f8f-0498-47a1-982d-e0d72033c132
-begin
-	fig_0_quad_adapt = Figure(size=(600,500))
-	ax_0_quad_adapt = Axis(fig_0_quad_adapt[1,1], limits=(0.,1.,0.,1.), xlabel=L"\theta_1", ylabel=L"\theta_2", title=L"Adapted Training Quadrature, $\ell(0)$", aspect=1.)
-	sc_0_quad_adapt = scatter!(pts0_adapt, color=wts0_adapt, markersize=30sqrt.(abs.(wts0_adapt)/maximum(abs.(wts0_adapt))))
-	Colorbar(fig_0_quad_adapt[1,2], sc_0_quad_adapt)
-	saveFigure("quad0_adaptive", fig_0_quad_adapt)
-	fig_0_quad_adapt
-end
 
 # ╔═╡ 52687e66-a231-4a98-85ef-068415bd07a2
 md"""
@@ -590,38 +592,11 @@ The actual minimization procedure is given by
 where we include a squared penalization on the coefficients $\mathbf{c}_0$ according to the ``complexity'' of the basis function they represent. Here $\lambda$ is a constant. Since the quadrature rule is relatively small, we use a fairly small approximation class for $S_0$ as a total-order 3 map. That means, in two dimensions, any polynomial $f_{\vec{\alpha}}(\theta_1,\theta_2) = \theta_1^{\alpha_1}\theta_2^{\alpha_2}$ within the map parameterization must have that $\alpha_1+\alpha_2\leq 3$.
 """
 
-# ╔═╡ 9670e222-929b-48e7-8f7e-068614197ef8
-# begin
-# 	total_order_0 = 3
-# 	trimap0_adapt,_ = Utils.TrainTransport_UniformRef(total_order_0, pts0_adapt, wts0_adapt, maxiters=500, solver=Utils.AdaBelief(), L2_penalty=Returns(1e-1))
-# end;
-
-# ╔═╡ a8e6e05e-3b92-42bb-80ee-6007500c4641
-pullback_trimap0_adapt = Utils.PullbackDistribution(trimap0_adapt, ref_distribution)
-
 # ╔═╡ 4bf0ff98-c4b4-42e1-bc1d-0b119f392178
 md"""
 ### Plot $S_0^\sharp\eta$
 Below, we see seemingly unimpressive results. However, using the tempering, the point is to _reduce future iterations_. While the pullback density is technically incorrect, it concentrates on the correct region of the domain, making the following quadrature rules increasingly competent.
 """
-
-# ╔═╡ a2fc8d73-73cb-4db9-9e74-9d46497ef7d4
-begin
-	pullback_logpdf0_adapt = zeros(size(fine_grid_mesh_mat,2))
-	Distributions.logpdf!(pullback_logpdf0_adapt, pullback_trimap0_adapt, fine_grid_mesh_mat)
-	pullback_logpdf0_adapt = reshape(pullback_logpdf0_adapt, length(fine_grid),:)
-	log_true0 = -temper_beta*fine_grid_obs[1]/(2obs_noise_var)
-	
-	fig_adapt0 = Figure(size=(1400,500))
-	ax_adapt01 = Axis(fig_adapt0[1,1], title=L"\overline{S}_0^\sharp\eta", aspect=1., limits=(0.,1.,0.,1.), xlabel=L"\theta_1", ylabel=L"\theta_2")
-	ax_adapt02 = Axis(fig_adapt0[1,2], title=L"\pi_0", aspect=1., limits=(0.,1.,0.,1.), xlabel=L"\theta_1")
-	ax_adapt_ratio0 = Axis(fig_adapt0[1,3], title=L"\log\pi_0 - \log\overline{S}_0^\sharp\eta", aspect=1., limits=(0.,1.,0.,1.), xlabel=L"\theta_1")
-	contourf!(ax_adapt01, fine_grid, fine_grid, exp.(pullback_logpdf0_adapt))
-	contourf!(ax_adapt02, fine_grid, fine_grid, exp.(log_true0))
-	contourf!(ax_adapt_ratio0, fine_grid, fine_grid, log_true0 - pullback_logpdf0_adapt)
-	saveFigure("adapted_pullback0", fig_adapt0)
-	fig_adapt0
-end
 
 # ╔═╡ aacb85f8-eb52-4c97-af7e-8e7656f0316c
 # begin
@@ -642,65 +617,6 @@ In this scenario, we have $\overline{S}_0\equiv S_0$ supposed to represent the c
 
 We set the tolerance closer to zero now that we think that the area of concentration is found.
 """
-
-# ╔═╡ d1dc3c42-e44d-4cc5-848f-d1067e01e762
-# begin
-# 	tol1 = 1e-3
-# 	function integral_fcn1(x)
-# 		prefix = zeros(0,1)
-# 		x_mat = collect(reshape(x, :, 1))
-# 		pullback_x = Inverse(trimap0_adapt, prefix, x_mat)
-# 		log_likelihood = -observe(obs_interfaces[1], pullback_x[:])/(2obs_noise_var)
-# 		log_pullback = [0.]
-# 		# if exp(log_likelihood) < density_floor1
-# 		# 	return 0.
-# 		# end
-# 		Distributions.logpdf!(log_pullback, pullback_trimap0_adapt, pullback_x)
-# 		log_likelihood - log_pullback[]
-# 	end
-# 	mset1 = MultiIndexing.CreateTotalOrder(dim, 5)
-# 	asg1 = AdaptiveSparseGrid(mset1, leja01_open_nested, tol=tol1)
-# 	result1, eval_dict1, final_pts1_ref, final_wts1_ref = adaptiveIntegrate!(asg1, integral_fcn1, verbose=true)
-# 	@info "" length(eval_dict1)
-# end
-
-# ╔═╡ 1ca4db81-1bac-4663-abfe-ebff574d506e
-begin
-	maxIndices1 = mset1.maxDegrees .+ 1
-	mset_vis1 = fill(NaN, maxIndices1...)
-	for (j, midx) in enumerate(mset1)
-		mset_vis1[(midx .+ 1)...] = j
-	end
-	fig_mset1 = Figure(size=(600,500))
-	ax_mset1 = Axis(fig_mset1[1,1], aspect=1., title=L"Multi-index set for $\ell(1)$", xlabel=L"(\vec{\alpha}_k)_1", ylabel=L"(\vec{\alpha}_k)_2", xlabelsize=16, ylabelsize=16, titlesize=18)
-	hm_mset1 = heatmap!(0:maxIndices1[1]-1, 0:maxIndices1[2]-1, mset_vis1)
-	hidedecorations!(ax_mset1,label=false,ticklabels=false)
-	Colorbar(fig_mset1[1,2], hm_mset1, label=L"k", labelrotation=0, labelsize=16)
-	saveFigure("mset_vis1", fig_mset1)
-	fig_mset1
-end
-
-# ╔═╡ 2ae3b0ff-b264-413e-98f9-265118b39a39
-md"Now we apply our ESS criterion to the found quadrature points"
-
-# ╔═╡ 07a5e36d-641f-4029-a507-deadb5ed90fb
-begin
-	wts1_adapt = [exp(eval_dict1[final_pts1_ref[:,j]])*final_wts1_ref[j] for j in eachindex(final_wts1_ref)]
-	wts1_adapt /= sum(wts1_adapt)
-	pts1_adapt = Inverse(trimap0_adapt, zeros(0,size(final_pts1_ref,2)), final_pts1_ref)
-	# pts1_adapt, wts1_adapt = Utils.quadratureESSThresh(pts1_adapt, wts1_adapt)
-	@info "We keep $(length(wts1_adapt)) quadrature points"
-end
-
-# ╔═╡ c6fa5047-ceff-4560-b49e-8819284479fa
-begin
-	fig_1_quad_adapt = Figure(size=(600,500))
-	ax_1_quad_adapt = Axis(fig_1_quad_adapt[1,1], limits=(0.,1.,0.,1.), xlabel=L"\theta_1", ylabel=L"\theta_2", title=L"Adapted Training Quadrature, $\ell(1)$", aspect=1.)
-	sc_1_quad_adapt = scatter!(pts1_adapt, color=wts1_adapt, markersize=30sqrt.(abs.(wts1_adapt)/maximum(abs.(wts1_adapt))))
-	Colorbar(fig_1_quad_adapt[1,2], sc_1_quad_adapt)
-	saveFigure("quad1_adaptive", fig_1_quad_adapt)
-	fig_1_quad_adapt
-end
 
 # ╔═╡ e91e4025-77ec-4b5e-887e-f3742735c732
 md"""
@@ -730,48 +646,11 @@ where $\nabla_1\log|\nabla \overline{S}_0(\cdot)|:\mathbb{R}^d\to\mathbb{R}^d$ a
 The discretization and penalization is similar to finding $\mathbf{c}_0$.
 """
 
-# ╔═╡ aa0513cf-386f-4d42-a92e-b57f68b31e7b
-# begin
-# 	total_order_1 = 3
-# 	trimap1_adapt,_ = Utils.TrainTransport_UniformPullbackRef(total_order_1, pts1_adapt, wts1_adapt, trimap0_adapt, maxiters=500, solver=Utils.AdaBelief(), L2_penalty=Returns(1e-1))
-# end
-
-# ╔═╡ 4f1e4b8d-e65c-40fe-9a98-4fa251f38909
-begin
-	trimap1_comp_adapt = ComposedMap([trimap1_adapt, trimap0_adapt])
-	pullback_trimap1_adapt = Utils.PullbackDistribution(trimap1_comp_adapt, ref_distribution)
-end; md"Now we create $\overline{S}_1 = \overline{S}_0\circ S_1$"
-
 # ╔═╡ 3ee0b2c9-bd4f-476e-adfc-7a71731951ba
 md"""
 ### Plot $\overline{S}_1^\sharp \eta$
 The below plots show that we contract our posterior to the correct distribution somewhat, but we still have far too much variance.
 """
-
-# ╔═╡ 83dfa25e-9bf8-4bc2-8842-0a86a119feaa
-begin
-	pullback_logpdf1_adapt = zeros(size(fine_grid_mesh_mat,2))
-	Distributions.logpdf!(pullback_logpdf1_adapt, pullback_trimap1_adapt, fine_grid_mesh_mat)
-	pullback_logpdf1_adapt = reshape(pullback_logpdf1_adapt, length(fine_grid),:)
-	log_true1 = log.(fine_grid_dens[1])
-	
-	fig_adapt1 = Figure(size=(1400,500))
-	ax_adapt11 = Axis(fig_adapt1[1,1], title=L"\overline{S}_1^\sharp\eta", aspect=1., limits=(0.,1.,0.,1.), xlabel=L"\theta_1", ylabel=L"\theta_2")
-	ax_adapt12 = Axis(fig_adapt1[1,2], title=L"\pi_1", aspect=1., limits=(0.,1.,0.,1.), xlabel=L"\theta_1")
-	ax_adapt_logratio = Axis(fig_adapt1[1,3], title=L"\log\pi_1 - \log\overline{S}_1^\sharp\eta", aspect=1., limits=(0.,1.,0.,1.), xlabel=L"\theta_1")
-	contourf!(ax_adapt11, fine_grid, fine_grid, exp.(pullback_logpdf1_adapt))
-	contourf!(ax_adapt12, fine_grid, fine_grid, exp.(log_true1))
-	contourf!(ax_adapt_logratio, fine_grid, fine_grid, log_true1-pullback_logpdf1_adapt)
-	saveFigure("adapted_pullback1", fig_adapt1)
-	fig_adapt1
-end
-
-# ╔═╡ df48e3f6-c1b6-4fc4-a5e1-abc958b40031
-# begin
-# 	kl_1_to_1 = calculate_reverse_KL(pullback_trimap1_adapt, reference_quad_points[1], reference_quad_weights[1], reference_quad_evals[1], 1., obs_noise_var, target_zero_tol=1e-3)
-# 	kl_1_to_end = calculate_reverse_KL(pullback_trimap1_adapt, reference_quad_points[end], reference_quad_weights[end], reference_quad_evals[end], 1., obs_noise_var, target_zero_tol=1e-3)
-# 	L"$D_{KL}(\overline{S}_1^\sharp\eta\|\pi_1) = %$kl_1_to_1,\quad\quad D_{KL}(\overline{S}_1^\sharp\eta\|\pi_M) = %$kl_1_to_end$"
-# end
 
 # ╔═╡ c0d4b66f-b249-4dee-8f29-4e6da8aeee78
 md"""## Level 2
@@ -779,111 +658,11 @@ md"""## Level 2
 We decrease the tolerance further on the adaptive quadrature since we may believe $\overline{S}_1$ is correct. This is somewhat heuristic of a belief, but founded in the knowledge that problems inverting for a source in a linear-elliptic PDE are fairly smooth.
 """
 
-# ╔═╡ f629af4a-5e54-4333-b138-e7599a6216d8
-# begin
-# 	tol2 = 1e-3
-# 	temper_beta2 = 0.5
-# 	function integral_fcn2(x)
-# 		prefix = zeros(0,1)
-# 		x_mat = collect(reshape(x, :, 1))
-# 		pullback_x = Inverse(trimap1_comp_adapt, prefix, x_mat)
-# 		log_likelihood = -temper_beta2*observe(obs_interfaces[2], pullback_x[:])/(2obs_noise_var)
-# 		# if exp(log_likelihood) < density_floor2
-# 		# 	return 0.
-# 		# end
-# 		log_pullback = [0.]
-# 		Distributions.logpdf!(log_pullback, pullback_trimap1_adapt, pullback_x)
-# 		log_likelihood - log_pullback[]
-# 	end
-# 	mset2 = MultiIndexing.CreateTotalOrder(dim, 5)
-# 	asg2 = AdaptiveSparseGrid(mset2, leja01_open_nested, tol=tol2)
-# 	result2, eval_dict2, final_pts2_ref, final_wts2_ref = adaptiveIntegrate!(asg2, integral_fcn2, verbose=true)
-# 	@info "" length(eval_dict2)
-# end
-
-# ╔═╡ 3bf55c7b-0010-4cde-9861-1396c6b16d78
-md"We visualize the multi-index set for quadrature on $\pi_2$"
-
-# ╔═╡ ecec7c1c-ceca-42af-a3f5-51e023de5e66
-begin
-	maxIndices2 = mset2.maxDegrees .+ 1
-	mset_vis2 = fill(NaN, maxIndices2...)
-	for (j, midx) in enumerate(mset2)
-		mset_vis2[(midx .+ 1)...] = j
-	end
-	fig_mset2 = Figure(size=(600,500))
-	ax_mset2 = Axis(fig_mset2[1,1], aspect=1., title=L"Multi-index set for $\ell(2)$", xlabel=L"(\vec{\alpha}_k)_1", ylabel=L"(\vec{\alpha}_k)_2", xlabelsize=16, ylabelsize=16, titlesize=18)
-	hm_mset2 = heatmap!(0:maxIndices2[1]-1, 0:maxIndices2[2]-1, mset_vis2)
-	hidedecorations!(ax_mset2,label=false,ticklabels=false)
-	Colorbar(fig_mset2[1,2], hm_mset2, label=L"k", labelrotation=0, labelsize=16)
-	saveFigure("mset_vis2", fig_mset2)
-	fig_mset2
-end
-
-# ╔═╡ 1b6cbf7d-993a-4993-ad5b-ac2c804fd5e5
-md"Now apply the ESS criterion..."
-
-# ╔═╡ 6ba1e78f-6671-4cc3-b273-85fa878c4bc9
-begin
-	wts2_adapt = [exp(eval_dict2[final_pts2_ref[:,j]])*final_wts2_ref[j] for j in eachindex(final_wts2_ref)]
-	wts2_adapt /= sum(wts2_adapt)
-	pts2_adapt = Inverse(trimap1_comp_adapt, zeros(0,length(wts2_adapt)), final_pts2_ref)
-	# pts2_adapt, wts2_adapt = Utils.quadratureESSThresh(pts2_adapt, wts2_adapt)
-	@info "We keep $(length(wts2_adapt)) quadrature points"
-end
-
-# ╔═╡ e949e43f-960a-40ae-91f7-16fee520777c
-begin
-	fig_2_quad_adapt = Figure(size=(600,500))
-	ax_2_quad_adapt = Axis(fig_2_quad_adapt[1,1], limits=(0.,1.,0.,1.), xlabel=L"\theta_1", ylabel=L"\theta_2", title=L"Adapted Training Quadrature, $\ell(2)$", aspect=1.)
-	sc_2_quad_adapt = scatter!(pts2_adapt, color=wts2_adapt, markersize=30sqrt.(abs.(wts2_adapt)/maximum(abs.(wts2_adapt))))
-	Colorbar(fig_2_quad_adapt[1,2], sc_2_quad_adapt)
-	saveFigure("quad2_adaptive", fig_2_quad_adapt)
-	fig_2_quad_adapt
-end
-
 # ╔═╡ 203468c2-31c7-4c00-a30f-17d67da084c2
 md"""
 ### Learning $S_2$
 Luckily, the optimization procedure is identical to learning $S_1$; now we just substitute $\overline{S}_1$ every time the previous place said $S_0$. Since the plot of the quadrature points looks less sparse and more complicated, we use higher-order approximation here.
 """
-
-# ╔═╡ 83f9da7c-d929-4db4-9839-162ce0f881b0
-# begin
-# 	total_order_2 = 3
-# 	trimap2_adapt,_ = Utils.TrainTransport_UniformPullbackRef(total_order_2, pts2_adapt, wts2_adapt, trimap1_comp_adapt, maxiters=500, solver=Utils.AdaBelief(), L2_penalty=Returns(1e-1))
-# end;
-
-# ╔═╡ 30cc6ba2-1824-4e52-b27c-d7b53970f3b3
-begin
-	trimap2_comp_adapt = ComposedMap([trimap2_adapt, trimap1_adapt, trimap0_adapt])
-	pullback_trimap2_adapt = Utils.PullbackDistribution(trimap2_comp_adapt, ref_distribution)
-end; md"Create $\overline{S}_2 = \overline{S}_1\circ S_2$"
-
-# ╔═╡ 34fa02cb-61a9-4181-81e2-fa5c0defedd8
-begin
-	pullback_logpdf2_adapt = zeros(size(fine_grid_mesh_mat,2))
-	Distributions.logpdf!(pullback_logpdf2_adapt, pullback_trimap2_adapt, fine_grid_mesh_mat)
-	pullback_logpdf2_adapt = reshape(pullback_logpdf2_adapt, length(fine_grid),:)
-	
-	log_true2 = -(fine_grid_obs[2] .- maximum(fine_grid_obs[2]))/(2obs_noise_var)
-	fig_adapt2 = Figure(size=(1400,500))
-	ax_adapt21 = Axis(fig_adapt2[1,1], title=L"\overline{S}_2^\sharp\eta", aspect=1., limits=(0.,1.,0.,1.), xlabel=L"\theta_1", ylabel=L"\theta_2")
-	ax_adapt22 = Axis(fig_adapt2[1,2], title=L"\pi_2", aspect=1., limits=(0.,1.,0.,1.), xlabel=L"\theta_1")
-	ax_adapt_ratio = Axis(fig_adapt2[1,3], title=L"\log\pi_2 - \log \overline{S}_2^\sharp\eta", aspect=1., limits=(0.,1.,0.,1.), xlabel=L"\theta_1")
-	contourf!(ax_adapt21, fine_grid, fine_grid, exp.(pullback_logpdf2_adapt))
-	contourf!(ax_adapt22, fine_grid, fine_grid, exp.(temper_beta2*log_true2))
-	contourf!(ax_adapt_ratio, fine_grid, fine_grid, log_true2 - pullback_logpdf2_adapt)
-	saveFigure("adapted_pullback2", fig_adapt2)
-	fig_adapt2
-end
-
-# ╔═╡ 127c6018-39e0-49a8-a363-b5d0c9aee5ad
-# begin
-# 	kl_2_to_2 = calculate_reverse_KL(pullback_trimap2_adapt, reference_quad_points[2], reference_quad_weights[2], reference_quad_evals[2], temper_beta2, obs_noise_var, target_zero_tol=2e-2)
-# 	kl_2_to_end = calculate_reverse_KL(pullback_trimap2_adapt, reference_quad_points[end], reference_quad_weights[end], reference_quad_evals[end], 1., obs_noise_var, target_zero_tol=2e-2)
-# 	L"$D_{KL}(\overline{S}_2^\sharp\eta\|\pi_2) = %$kl_2_to_2,\quad\quad D_{KL}(\overline{S}_2^\sharp\|\pi_M) = %$kl_2_to_end$"
-# end
 
 # ╔═╡ e706bac5-27eb-4b0a-b640-5e3d6ffa3d4e
 md"""
@@ -891,179 +670,13 @@ md"""
 As our final level, we try to only make small adjustments to our model and so the tolerance is increased again
 """
 
-# ╔═╡ a8021b36-510c-42ff-9c35-7d017e0223e6
-# begin
-# 	tol3 = 1e-4
-# 	temper_beta3 = 0.8
-# 	function integral_fcn3(x)
-# 		prefix = zeros(0,1)
-# 		x_mat = collect(reshape(x, :, 1))
-# 		pullback_x = Inverse(trimap2_comp_adapt, prefix, x_mat)
-# 		log_likelihood = -temper_beta3*observe(obs_interfaces[3], pullback_x[:])/(2obs_noise_var)
-# 		# exp(log_likelihood) < density_floor3 && return 0.
-# 		log_pullback = [0.]
-# 		Distributions.logpdf!(log_pullback, pullback_trimap2_adapt, pullback_x)
-# 		log_likelihood - log_pullback[]
-# 	end
-# 	mset3 = MultiIndexing.CreateTotalOrder(dim, 4)
-# 	asg3 = AdaptiveSparseGrid(mset3, leja01_open_nested, tol=tol3)
-# 	result3, eval_dict3, final_pts3_ref, final_wts3_ref = adaptiveIntegrate!(asg3, integral_fcn3, verbose=true)
-# 	@info "" length(eval_dict3)
-# end
-
-# ╔═╡ e6ca72c6-c29b-4492-9a84-bad6a87343a2
-begin
-	maxIndices3 = mset3.maxDegrees .+ 1
-	mset_vis3 = fill(NaN, maxIndices3...)
-	for (j, midx) in enumerate(mset3)
-		mset_vis3[(midx .+ 1)...] = j
-	end
-	fig_mset3 = Figure(size=(600,500))
-	ax_mset3 = Axis(fig_mset3[1,1], aspect=1., title=L"Multi-index set for $\ell(3)$", xlabel=L"(\vec{\alpha}_k)_1", ylabel=L"(\vec{\alpha}_k)_2", xlabelsize=16, ylabelsize=16, titlesize=18)
-	hm_mset3 = heatmap!(0:maxIndices3[1]-1, 0:maxIndices3[2]-1, mset_vis3)
-	hidedecorations!(ax_mset3,label=false,ticklabels=false)
-	Colorbar(fig_mset3[1,2], hm_mset3, label=L"k", labelrotation=0, labelsize=16)
-	saveFigure("mset_vis3", fig_mset3)
-	fig_mset3
-end
-
-# ╔═╡ 359610a8-0057-4d0d-b08b-e06fb68d3700
-md"We use the ESS criterion to filter out less-important samples."
-
-# ╔═╡ 39909e20-6d1c-412a-93c0-4bf83d01a72e
-# begin
-# 	wts3_adapt = [exp(eval_dict3[final_pts3_ref[:,j]])*final_wts3_ref[j] for j in eachindex(final_wts3_ref)]
-# 	wts3_adapt /= sum(wts3_adapt)
-# 	pts3_adapt = Inverse(trimap2_comp_adapt, zeros(0,length(wts3_adapt)), final_pts3_ref)
-# 	# pts3_adapt, wts3_adapt = Utils.quadratureESSThresh(final_pts3, wts3_adapt)
-# 	@info "We keep $(length(wts3_adapt)) quadrature points"
-# end
-
-# ╔═╡ 8958149d-f85a-46ab-b257-2a527285f87f
-begin
-	fig_3_quad_adapt = Figure(size=(600,500))
-	ax_3_quad_adapt = Axis(fig_3_quad_adapt[1,1], limits=(0.,1.,0.,1.), xlabel=L"\theta_1", ylabel=L"\theta_2", title=L"Adapted Training Quadrature, $\ell(3)$", aspect=1.)
-	sc_3_quad_adapt = scatter!(pts3_adapt, color=wts3_adapt, markersize=30sqrt.(abs.(wts3_adapt)/maximum(abs.(wts3_adapt))))
-	Colorbar(fig_3_quad_adapt[1,2], sc_3_quad_adapt)
-	saveFigure("quad3_adaptive", fig_3_quad_adapt)
-	fig_3_quad_adapt
-end
-
 # ╔═╡ cd973bd2-aaa5-4fc2-bb3d-f5a49ae3f3ca
 md"""## Train $S_3$
 As before, the training is virtually the same. Since we only have a few accepted samples, we constrain the transport map to a very low degree"""
 
-# ╔═╡ 33b5b049-e6ed-40a0-9b97-cc3c8b69fe89
-trimap3_adapt, res3_adapt = Utils.TrainTransport_UniformPullbackRef(5, pts3_adapt, wts3_adapt, trimap2_comp_adapt, maxiters=200, solver=Utils.AdaBelief(), L2_penalty=Returns(1e-3))
-
-# ╔═╡ bae6c245-9bb9-4632-8b45-1094934a3609
-begin
-	trimap3_comp_adapt = ComposedMap([trimap3_adapt, trimap2_adapt, trimap1_adapt, trimap0_adapt])
-	pullback_trimap3_adapt = Utils.PullbackDistribution(trimap3_comp_adapt, ref_distribution)
-end; md"Create $\overline{S}_3 = \overline{S}_2\circ S_3$"
-
 # ╔═╡ d9bf626e-0eda-4996-b2aa-cfc656719be9
 md"""## Plotting $\overline{S}_3^\sharp\eta$
 Now that we've found the density via annealing, we plot and compare output to the true posterior $\pi_3$
-"""
-
-# ╔═╡ c7e3894e-1cbf-4686-9980-79810b726c43
-begin
-	pullback_logpdf3_adapt = zeros(size(fine_grid_mesh_mat,2))
-	Distributions.logpdf!(pullback_logpdf3_adapt, pullback_trimap3_adapt, fine_grid_mesh_mat)
-	pullback_logpdf3_adapt = reshape(pullback_logpdf3_adapt, length(fine_grid),:)
-	
-	fig_adapt3 = Figure(size=(1400,500))
-	ax_adapt31 = Axis(fig_adapt3[1,1], title=L"\overline{S}_3^\sharp\eta", aspect=1., limits=(0.,1.,0.,1.), xlabel=L"\theta_1", ylabel=L"\theta_2")
-	ax_adapt32 = Axis(fig_adapt3[1,2], title=L"\pi_3", aspect=1., limits=(0.,1.,0.,1.), xlabel=L"\theta_1")
-	ax_adapt3_ratio = Axis(fig_adapt3[1,3], title=L"\log\pi_3 - \log\overline{S}_3^\sharp\eta", aspect=1., limits=(0.,1.,0.,1.), xlabel=L"\theta_1")
-	log_true3 = -(fine_grid_obs[3] .- minimum(fine_grid_obs[3]))/(2obs_noise_var)
-	contourf!(ax_adapt31, fine_grid, fine_grid, exp.(pullback_logpdf3_adapt))
-	contourf!(ax_adapt32, fine_grid, fine_grid, exp.(temper_beta3*log_true3))
-	contourf!(ax_adapt3_ratio, fine_grid, fine_grid, log_true3 - pullback_logpdf3_adapt)
-	saveFigure("adapted_pullback3", fig_adapt3)
-	fig_adapt3
-end
-
-# ╔═╡ afb2546b-b41f-4f7f-a67c-ab624060cae2
-# begin
-# 	kl_3_to_3 = calculate_reverse_KL(pullback_trimap3_adapt, reference_quad_points[3], reference_quad_weights[3], reference_quad_evals[3], temper_beta3, obs_noise_var, target_zero_tol=2e-2)
-# 	kl_3_to_end = calculate_reverse_KL(pullback_trimap3_adapt, reference_quad_points[end], reference_quad_weights[end], reference_quad_evals[end], 1., obs_noise_var, target_zero_tol=2e-2)
-# 	L"$D_{KL}(\overline{S}_3^\sharp\eta\|\pi_3) = %$kl_3_to_3,\quad\quad D_{KL}(\overline{S}_3^\sharp\|\pi_M) = %$kl_3_to_end$"
-# end
-
-# ╔═╡ aab6259f-6cfa-4e40-8397-3e88be7d94ad
-begin
-	tol4 = 1e-3
-	function integral_fcn4(x)
-		prefix = zeros(0,1)
-		x_mat = collect(reshape(x, :, 1))
-		pullback_x = Inverse(trimap3_comp_adapt, prefix, x_mat)
-		log_likelihood = -observe(obs_interfaces[3], pullback_x[:])/(2obs_noise_var)
-		log_pullback = [0.]
-		Distributions.logpdf!(log_pullback, pullback_trimap3_adapt, pullback_x)
-		log_likelihood - log_pullback[]
-	end
-	mset4 = MultiIndexing.CreateTotalOrder(dim, 3)
-	asg4 = AdaptiveSparseGrid(mset4, leja01_open_nested, tol=tol4)
-	result4, eval_dict4, final_pts4_ref, final_wts4_ref = adaptiveIntegrate!(asg4, integral_fcn4, verbose=true)
-	@info "Level 4: $(length(eval_dict4)) evaluations"
-end
-
-# ╔═╡ 00de7618-805b-4639-96f3-16b845ae9c9d
-begin
-	wts4_adapt = [exp(eval_dict4[final_pts4_ref[:,j]])*final_wts4_ref[j] for j in eachindex(final_wts4_ref)]
-	wts4_adapt /= sum(wts4_adapt)
-	pts4_adapt = Inverse(trimap3_comp_adapt, zeros(0,length(wts4_adapt)), final_pts4_ref)
-	@info "We keep $(length(wts4_adapt)) quadrature points"
-end
-
-# ╔═╡ 7cc4c10d-70d1-4ae4-8a6f-bbe2583a79e2
-begin
-	fig_4_quad_adapt = Figure(size=(600,500))
-	ax_4_quad_adapt = Axis(fig_4_quad_adapt[1,1], limits=(0.,1.,0.,1.), xlabel=L"\theta_1", ylabel=L"\theta_2", title=L"Adapted Training Quadrature, $\ell(4)$", aspect=1.)
-	sc_4_quad_adapt = scatter!(pts4_adapt, color=wts4_adapt, markersize=30sqrt.(abs.(wts4_adapt)/maximum(abs.(wts4_adapt))))
-	Colorbar(fig_4_quad_adapt[1,2], sc_4_quad_adapt)
-	saveFigure("quad4_adaptive", fig_4_quad_adapt)
-	fig_4_quad_adapt
-end
-
-# ╔═╡ 8c24e03a-af94-4964-8e87-8fbb62432bdf
-trimap4_adapt, res4_adapt = Utils.TrainTransport_UniformPullbackRef(3, pts4_adapt, wts4_adapt, trimap3_comp_adapt, maxiters=200, solver=Utils.AdaBelief(), L2_penalty=Returns(1e-3))
-
-# ╔═╡ 1ae05b29-b20d-4d7a-9cc8-ad524ff65f63
-begin
-	trimap4_comp_adapt = ComposedMap([trimap4_adapt, trimap3_adapt, trimap2_adapt, trimap1_adapt, trimap0_adapt])
-	pullback_trimap4_adapt = Utils.PullbackDistribution(trimap4_comp_adapt, ref_distribution)
-end; md"Create $\overline{S}_4 = \overline{S}_3\circ S_4$"
-
-# ╔═╡ d318f081-7eab-4755-b3d5-60b36ce63228
-begin
-	pullback_logpdf4_adapt = zeros(size(fine_grid_mesh_mat,2))
-	Distributions.logpdf!(pullback_logpdf4_adapt, pullback_trimap4_adapt, fine_grid_mesh_mat)
-	pullback_logpdf4_adapt = reshape(pullback_logpdf4_adapt, length(fine_grid),:)
-	
-	fig_adapt4 = Figure(size=(1400,500))
-	ax_adapt41 = Axis(fig_adapt4[1,1], title=L"\overline{S}_4^\sharp\eta", aspect=1., limits=(0.,1.,0.,1.), xlabel=L"\theta_1", ylabel=L"\theta_2")
-	ax_adapt42 = Axis(fig_adapt4[1,2], title=L"\pi_3", aspect=1., limits=(0.,1.,0.,1.), xlabel=L"\theta_1")
-	ax_adapt4_ratio = Axis(fig_adapt4[1,3], title=L"\log\pi_3 - \log\overline{S}_4^\sharp\eta", aspect=1., limits=(0.,1.,0.,1.), xlabel=L"\theta_1")
-	log_true4 = -(fine_grid_obs[3] .- minimum(fine_grid_obs[3]))/(2obs_noise_var)
-	contourf!(ax_adapt41, fine_grid, fine_grid, exp.(pullback_logpdf4_adapt))
-	contourf!(ax_adapt42, fine_grid, fine_grid, exp.(log_true4))
-	contourf!(ax_adapt4_ratio, fine_grid, fine_grid, log_true4 - pullback_logpdf4_adapt)
-	saveFigure("adapted_pullback4", fig_adapt4)
-	fig_adapt4
-end
-
-# ╔═╡ ad307cb1-ceaa-4647-8b90-2ad3d8a599fa
-begin
-	kl_4_to_end = calculate_reverse_KL(pullback_trimap4_adapt, reference_quad_points[3], reference_quad_weights[3], reference_quad_evals[3], 1., obs_noise_var, target_zero_tol=2e-2)
-	L"$D_{KL}(\overline{S}_M^\sharp\eta\|\pi_M) = %$kl_4_to_end"
-end
-
-# ╔═╡ 1a3336f6-5a57-4ba6-b961-267c11cc3786
-md"""## Results
-We now see very good posterior estimation, and we have only used $(length(eval_dict0)) + $(length(eval_dict1)) + $(length(eval_dict2)) + $(length(eval_dict3)) + $(length(eval_dict4)) = $(length(eval_dict0)+length(eval_dict1)+length(eval_dict2)+length(eval_dict3)+length(eval_dict4)) PDE evaluations
 """
 
 # ╔═╡ Cell order:
@@ -1076,13 +689,14 @@ We now see very good posterior estimation, and we have only used $(length(eval_d
 # ╟─06e468f2-0d57-4528-b567-3ce0e48f7d67
 # ╠═605d4221-3fe1-4e6a-9ab3-5b8f2970194e
 # ╟─44ac39ea-213f-4283-ab88-1a8967f4d507
+# ╠═3efe2ea4-fc2f-4da4-8b80-d6bac6142b2c
 # ╟─c062f0ea-4a7c-4148-95dd-2944b1aae86c
-# ╟─3efe2ea4-fc2f-4da4-8b80-d6bac6142b2c
 # ╟─d3f44f09-1ca6-47c6-b649-a4bf0b1fa22b
-# ╟─af0986d7-4fd2-4c7a-aeee-2cee66093916
+# ╠═af0986d7-4fd2-4c7a-aeee-2cee66093916
 # ╟─4915dfd6-5c16-4b9c-a70f-c85c674baab2
 # ╟─7f85d410-223b-43ea-88e1-bb71be855143
 # ╟─c057d2b6-6792-4d39-b663-58f0216fa819
+# ╠═bd496180-7033-4126-ace8-10a39f82057f
 # ╟─bbeaa96d-0a03-44ee-9992-a8dff7dc05aa
 # ╠═6b5d27e3-3b36-4955-ae1b-da69442fa285
 # ╟─65903c87-a609-4aaa-ba74-f2b8b721dce1
@@ -1116,65 +730,23 @@ We now see very good posterior estimation, and we have only used $(length(eval_d
 # ╠═c91b996a-f601-459e-a671-61a0cf857479
 # ╠═9f0b22ae-6d19-4b01-98d8-ee6a0ad53999
 # ╠═41b2417b-2a99-426e-80f4-7cdb8dc33449
-# ╟─84b5e086-001a-4ebd-953f-8f20f2efcb84
-# ╟─99334089-148f-4aa3-b003-28a851181b1a
+# ╠═84b5e086-001a-4ebd-953f-8f20f2efcb84
+# ╠═a44ccd5f-6f4e-4c19-95db-179788551888
+# ╠═99334089-148f-4aa3-b003-28a851181b1a
 # ╠═318f8409-9ac0-4989-ae61-a9649f07517f
 # ╟─6c6227eb-3717-44e0-b415-03716f1d4b6b
 # ╠═eaaddd88-fe1d-4c70-9995-51eea31a8ac7
 # ╟─4872931a-ffd0-4289-ad55-5f62598070ee
-# ╟─f368576f-86e5-4b7b-90b6-c77719329c1a
-# ╟─35421772-751f-4d29-869a-d7f0ddf86638
 # ╟─a21d0607-abdc-457a-9cfe-8656c7854f67
-# ╠═2169a9ee-8894-4793-a6e1-1d4e1f403973
 # ╟─4d88b7f1-7a7e-4ba8-a2a6-a77b899da795
-# ╠═da926f8f-0498-47a1-982d-e0d72033c132
 # ╟─52687e66-a231-4a98-85ef-068415bd07a2
-# ╠═9670e222-929b-48e7-8f7e-068614197ef8
-# ╠═a8e6e05e-3b92-42bb-80ee-6007500c4641
 # ╟─4bf0ff98-c4b4-42e1-bc1d-0b119f392178
-# ╟─a2fc8d73-73cb-4db9-9e74-9d46497ef7d4
 # ╟─aacb85f8-eb52-4c97-af7e-8e7656f0316c
 # ╟─537dba0f-13b1-4fc7-8797-65c6de2f743a
-# ╠═d1dc3c42-e44d-4cc5-848f-d1067e01e762
-# ╟─1ca4db81-1bac-4663-abfe-ebff574d506e
-# ╟─2ae3b0ff-b264-413e-98f9-265118b39a39
-# ╠═07a5e36d-641f-4029-a507-deadb5ed90fb
-# ╟─c6fa5047-ceff-4560-b49e-8819284479fa
 # ╟─e91e4025-77ec-4b5e-887e-f3742735c732
-# ╠═aa0513cf-386f-4d42-a92e-b57f68b31e7b
-# ╠═4f1e4b8d-e65c-40fe-9a98-4fa251f38909
 # ╟─3ee0b2c9-bd4f-476e-adfc-7a71731951ba
-# ╟─83dfa25e-9bf8-4bc2-8842-0a86a119feaa
-# ╟─df48e3f6-c1b6-4fc4-a5e1-abc958b40031
 # ╟─c0d4b66f-b249-4dee-8f29-4e6da8aeee78
-# ╠═f629af4a-5e54-4333-b138-e7599a6216d8
-# ╟─3bf55c7b-0010-4cde-9861-1396c6b16d78
-# ╟─ecec7c1c-ceca-42af-a3f5-51e023de5e66
-# ╟─1b6cbf7d-993a-4993-ad5b-ac2c804fd5e5
-# ╠═6ba1e78f-6671-4cc3-b273-85fa878c4bc9
-# ╟─e949e43f-960a-40ae-91f7-16fee520777c
 # ╟─203468c2-31c7-4c00-a30f-17d67da084c2
-# ╠═83f9da7c-d929-4db4-9839-162ce0f881b0
-# ╠═30cc6ba2-1824-4e52-b27c-d7b53970f3b3
-# ╟─34fa02cb-61a9-4181-81e2-fa5c0defedd8
-# ╟─127c6018-39e0-49a8-a363-b5d0c9aee5ad
 # ╟─e706bac5-27eb-4b0a-b640-5e3d6ffa3d4e
-# ╠═a8021b36-510c-42ff-9c35-7d017e0223e6
-# ╟─e6ca72c6-c29b-4492-9a84-bad6a87343a2
-# ╟─359610a8-0057-4d0d-b08b-e06fb68d3700
-# ╠═39909e20-6d1c-412a-93c0-4bf83d01a72e
-# ╟─8958149d-f85a-46ab-b257-2a527285f87f
 # ╟─cd973bd2-aaa5-4fc2-bb3d-f5a49ae3f3ca
-# ╠═33b5b049-e6ed-40a0-9b97-cc3c8b69fe89
-# ╠═bae6c245-9bb9-4632-8b45-1094934a3609
 # ╟─d9bf626e-0eda-4996-b2aa-cfc656719be9
-# ╟─c7e3894e-1cbf-4686-9980-79810b726c43
-# ╟─afb2546b-b41f-4f7f-a67c-ab624060cae2
-# ╠═aab6259f-6cfa-4e40-8397-3e88be7d94ad
-# ╠═00de7618-805b-4639-96f3-16b845ae9c9d
-# ╟─7cc4c10d-70d1-4ae4-8a6f-bbe2583a79e2
-# ╠═8c24e03a-af94-4964-8e87-8fbb62432bdf
-# ╠═1ae05b29-b20d-4d7a-9cc8-ad524ff65f63
-# ╟─d318f081-7eab-4755-b3d5-60b36ce63228
-# ╟─ad307cb1-ceaa-4647-8b90-2ad3d8a599fa
-# ╟─1a3336f6-5a57-4ba6-b961-267c11cc3786
