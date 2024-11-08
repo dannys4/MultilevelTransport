@@ -153,9 +153,13 @@ end
 
 seed = 2840285
 N_total = 50^2
-experiment = "helmholtz/"
-param_names = ["t0","t1"]
+experiment = "diffusion_multi/"
+param_names = ["xpos", "ypos"]
 
 rng = Xoshiro(seed)
 dim = length(param_names)
-apply_distributed_quadrature(:quad, N_total, experiment, param_names, ""; rng)
+for j in 0:2
+    @info "Starting level $j..."
+    apply_distributed_quadrature(:quad, N_total, experiment, param_names, string(j); rng)
+    @info "Finished level $(j)!"
+end

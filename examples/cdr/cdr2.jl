@@ -1,5 +1,5 @@
 ### A Pluto.jl notebook ###
-# v0.19.43
+# v0.19.46
 
 using Markdown
 using InteractiveUtils
@@ -12,7 +12,118 @@ begin
 end
 
 # ╔═╡ d1458acf-bbe5-4ec4-a352-94f31faf2c0e
-using MrHyDE, MParT, Distributions, CairoMakie, Statistics, Random, Dates, LinearAlgebra, PlutoUI, JLD2, SparseQuadrature, ProgressLogging; import MultiIndexing
+using MrHyDE, MParT, Distributions, CairoMakie, Statistics, Random, Dates, LinearAlgebra, JLD2, SparseQuadrature, ProgressLogging; import MultiIndexing
+
+# ╔═╡ 34005596-a2bf-4a65-8b01-04d0108a7b38
+begin
+	using Folds
+	abstract type AbstractKernel end
+
+	function (k::AbstractKernel)(x,y)
+		kernel_eval(k, x, y)
+	end
+	
+	## Kernel examples: Matern and Gaussian
+	function euclidean_dist(x,y)
+	    d = length(x)
+	    sq_dist = sum(1:d) do i
+	        abs2(x[i]-y[i])
+	    end
+	    sqrt(sq_dist)
+	end
+	
+	struct MaternKernel{D} <: AbstractKernel
+		length_scale::Float64
+		length_scale_bounds::Tuple{Float64,Float64}
+		nu::Float64
+		dist::D
+		function MaternKernel(;length_scale=1.0,length_scale_bounds=(1e-5,1e5),nu=1.5,dist::_D=euclidean_dist) where {_D}
+			new{_D}(length_scale, length_scale_bounds, nu, dist)
+		end
+	end
+	
+	# Replicated from scikit-learn: https://github.com/scikit-learn/scikit-learn/blob/8a2d5ffa0512873a75da608eb14832253979ec44/sklearn/gaussian_process/kernels.py#L1682
+	function kernel_eval(k::MaternKernel, x1::AbstractVector, x2::AbstractVector)
+		d = max(k.dist(x1,x2)/k.length_scale, eps())
+		if k.nu == 0.5
+			return exp(-d)
+		elseif k.nu == 1.5
+			scaled_dist = sqrt(3)*d
+			e_m_dist = exp(-scaled_dist)
+			return muladd(e_m_dist, scaled_dist, e_m_dist)
+		elseif k.nu == 2.5
+			scaled_dist = sqrt(5)*d
+			return (1 + scaled_dist + scaled_dist^2/3)*exp(-scaled_dist)
+		elseif k.nu == Inf
+			return exp(-d^2/2)
+		else
+			nu_scale = sqrt(2*k.nu)
+			scaled_dist = d*nu_scale
+			nu_exp = (2. ^(1. - k.nu)) / gamma(k.nu)
+			raised_dist = (scaled_dist) ^ nu_exp
+			try
+				return besselk(k.nu, scaled_dist)*raised_dist
+			catch e
+				@info "" x1
+				@info "" x2
+				@info "" d k.nu nu_scale scaled_dist nu_exp raised_dist
+				rethrow(e)
+			end
+		end
+	end
+	
+	struct SquaredExponentialKernel <: AbstractKernel
+		scale::Float64
+		function SquaredExponentialKernel(;length_scale=1.)
+			new(1/(2length_scale))
+		end
+	end
+	
+	function kernel_eval(k::SquaredExponentialKernel, x1::AbstractVector, x2::AbstractVector)
+		d = length(x1)
+		dist2 = sum(1:d) do i
+			abs2(x1[i]-x2[i])
+		end
+		exp(-dist2*k.scale)
+	end
+	
+	
+	function mmd(kernel_fcn, pts_X::AbstractMatrix, wts_X::AbstractVector, pts_Y::AbstractMatrix, wts_Y::AbstractVector)
+	    N_X, N_Y = length(wts_X), length(wts_Y)
+		N_max = max(N_X, N_Y)
+	    k_xx = Folds.sum(1:(N_X*(N_X+1))÷2) do ij
+	        @inbounds begin
+	            # Solve for j by inverting the sum formula: j*(j-1)/2 < linear_index <= j*(j+1)/2
+		        j = ceil(Int, (sqrt(8 * ij + 1) - 1) / 2)
+		        
+		        # Calculate i using the relation i = linear_index - sum of previous rows
+		        i = ij - (j * (j - 1)) ÷ 2
+	            x_i, x_j = @views pts_X[:,i], pts_X[:, j]
+	            (2 - (i == j)) * wts_X[i] * wts_X[j] * kernel_fcn(x_i, x_j)
+	        end
+	    end
+	    k_yy = Folds.sum(1:(N_Y*(N_Y+1))÷2) do ij
+	        @inbounds begin
+	            # Solve for j by inverting the sum formula: j*(j-1)/2 < linear_index <= j*(j+1)/2
+		        j = ceil(Int, (sqrt(8 * ij + 1) - 1) / 2)
+		        
+		        # Calculate i using the relation i = linear_index - sum of previous rows
+		        i = ij - (j * (j - 1)) ÷ 2
+	            y_i, y_j = @views pts_Y[:, i], pts_Y[:, j]
+	            (2 - (i == j)) * wts_Y[i] * wts_Y[j] * kernel_fcn(y_i, y_j)
+	        end
+	    end
+	    k_xy = Folds.sum(CartesianIndices((1:N_X, 1:N_Y))) do ij
+	        @inbounds begin    
+	            i, j = ij[1], ij[2]
+	            x_i, y_j = @views pts_X[:, i], pts_Y[:, j]
+	            wts_X[i] * wts_Y[j] * kernel_fcn(x_i, y_j)
+	        end
+	    end
+	    k_xx + k_yy - 2k_xy
+	end
+	md"### Add MMD"
+end
 
 # ╔═╡ db34c892-49c5-41e8-a8c2-f410a7c24409
 begin
@@ -54,6 +165,7 @@ begin
 	obs_noise_var = 0.4^2
 	dim = length(params)
 	use_serialized = true
+	rng = Xoshiro(820482)
 	md"### Initialize variables and MrHyDE models"
 end
 
@@ -143,34 +255,18 @@ begin
 	md"### Add KL divergence capabilities"
 end
 
-# ╔═╡ 06db06c0-ff82-4f67-8621-f40ecada6717
+# ╔═╡ 5df5085e-c8ed-4df6-8836-26c10cb0b74b
 begin
-	dens_0 = exp.(-(fine_grid_obs[1].-minimum(fine_grid_obs[1]))/(2*obs_noise_var))
-	Utils.CreateMarginalDensityPlot(dim, fine_grid, Utils.get_all_marginal_densities(dens_0)..., "density_evals_0", img_prefix, title=L"True likelihood, $\pi_0$", hidedecorations=true)
-end
-
-# ╔═╡ 379888b9-ea65-4b36-ae75-811a622bc573
-begin
-	dens_1 = exp.(-(fine_grid_obs[2] .- minimum(fine_grid_obs[2]))/(2*obs_noise_var))
-	Utils.CreateMarginalDensityPlot(dim, fine_grid, Utils.get_all_marginal_densities(dens_1)..., "density_evals_1", img_prefix, title=L"True likelihood $\pi_1$", hidedecorations=true)
-end
-
-# ╔═╡ 0f6555dd-20e5-4d1c-ade0-e152a48a3c32
-begin
-	dens_2 = exp.(-(fine_grid_obs[3] .- minimum(fine_grid_obs[3]))/(2*obs_noise_var))
-	Utils.CreateMarginalDensityPlot(dim, fine_grid, Utils.get_all_marginal_densities(dens_2)..., "density_evals_2", img_prefix, title=L"True likelihood $\pi_2$", hidedecorations=true)
-end
-
-# ╔═╡ b5dea664-712e-4510-bdef-99bcad4514e9
-function create_integral_fcn(temper_beta, obs_interface, prev_trimap, prev_trimap_pullback)
-	x -> begin
-		prefix = zeros(0,1)
-		x_mat = collect(reshape(x, :, 1))
-		pullback_x = Inverse(prev_trimap, prefix, x_mat)
-		log_likelihood = -temper_beta*observe(obs_interface, pullback_x[:])/(2obs_noise_var)
-		log_pullback = [0.]
-		Distributions.logpdf!(log_pullback, prev_trimap_pullback, pullback_x)
-		exp(log_likelihood - log_pullback[])
+	biasing_dists = [Distribution[] for _ in eachindex(obs_interfaces)]
+	eval_dicts = [Utils.pde_eval_dict_T[] for _ in eachindex(obs_interfaces)]
+	pullback_quads = Dict{Int,Matrix{Float64}}()
+	function pullback_samples(trimap, fidelity, level; N_samp_pullback=5_000, rng_sample=Xoshiro(204820))
+		pullback_samps = Inverse(trimap, zeros(0, N_samp_pullback), rand(rng_sample, dim, N_samp_pullback))
+		pullback_quad = Inverse(trimap, zeros(0, length(reference_quad_weights[fidelity])), reference_quad_points[fidelity])
+		pullback_quads[level] = pullback_quad
+		fig_pullback_samps = Utils.scattermat(pullback_samps, lims=(0.,1.), opacity=0.15, markersize=4)
+		saveFigure("pullback$(level)_samps", fig_pullback_samps)
+		fig_pullback_samps
 	end
 end
 
@@ -178,53 +274,62 @@ end
 optimizer = Utils.Nesterov()
 
 # ╔═╡ 7b0fc6f2-8590-4467-b584-3dc0bbfbab93
-function create_quad_fig(pts, wts, level::Int)
-	fig = Figure(size=(800,850))
-	gl = fig[1,1] = GridLayout()
-	pts_markersize = 20sqrt.(abs.(wts)/maximum(abs.(wts)))
-	Utils.scattermat(pts, color=wts, add_hist=false, markersize = pts_markersize, lims=(-0.05,1.05), title=L"Quadrature, level $ %$level $", gridlayout = gl)
-	Colorbar(fig[1,2], colorrange=extrema(wts))
-	saveFigure("quad$level", fig)
-	fig
+begin
+	function create_quad_fig(pts, wts, level::Int)
+		fig = Figure(size=(800,850))
+		gl = fig[1,1] = GridLayout()
+		pts_markersize = 20sqrt.(abs.(wts)/maximum(abs.(wts)))
+		Utils.scattermat(pts, color=wts, add_hist=false, markersize = pts_markersize, lims=(-0.05,1.05), title=L"Quadrature, level $ %$level $", gridlayout = gl)
+		Colorbar(fig[1,2], colorrange=extrema(wts))
+		saveFigure("quad$level", fig)
+		fig
+	end
+	
+	function create_norm_const_true(ref_weights, ref_evals, temper_beta, obs_noise)
+		likelihood = exp.(-temper_beta*vec(ref_evals)/(2obs_noise))
+		likelihood'vec(ref_weights)
+	end
+	
+	function target_plot(dim, fine_grid, grid_obs, temper_beta, obs_noise, norm_const, level, img_prefix; hidedecorations=true, colorbar=true, kwargs...)
+		dens = exp.(-temper_beta*grid_obs/(2obs_noise) .- log(norm_const))
+		Utils.CreateMarginalDensityPlot(dim, fine_grid, Utils.get_all_marginal_densities(dens)..., "density_evals_$level", img_prefix, title=L"True likelihood $\pi_%$level$"; hidedecorations, colorbar, kwargs...)
+	end
+	function target_plot(fidelity, temper_beta, level_label; kwargs...)
+		norm_const = create_norm_const_true(reference_quad_weights[fidelity], reference_quad_evals[fidelity], temper_beta, obs_noise_var)
+		target_plot(dim, fine_grid, fine_grid_obs[fidelity], temper_beta, obs_noise_var, norm_const, level_label, img_prefix; plot_type=:heatmap, kwargs...)
+	end
+	md"### Assorted figure utilities"
 end
 
-# ╔═╡ 37396090-5b78-49d6-b24a-64c4ca243d87
-function max_ESS(pts, wts, max_remove=5, rev=true)
-	sp_wts = sortperm(wts; rev)
-	wts_view = j->@view(wts[sp_wts[j:end]])
-	ESS_calcs = map(j->sum(wts_view(j))^2/sum(abs2, wts_view(j)), 1:length(wts))
-	j_start = min(max_remove+1, findmax(ESS_calcs)[2])
-	pts_final = pts[:,sp_wts[j_start:end]]
-	wts_final = wts[  sp_wts[j_start:end]]
-	pts_final, wts_final
-end
+# ╔═╡ 06db06c0-ff82-4f67-8621-f40ecada6717
+target_plot(1, 1., 0)
+
+# ╔═╡ 379888b9-ea65-4b36-ae75-811a622bc573
+target_plot(2, 1., 1)
+
+# ╔═╡ ce2c4fa9-76fb-4820-b867-35ac98c20b4c
+target_plot(3, 1., 2)
 
 # ╔═╡ ac267cda-a9f8-4a1b-8526-0115a18d534c
 begin
-	temper_beta0=0.05
-	tol0 = 1e-2
+	fidelity0 = 1
 	N_eval0 = 100
-	rng = Xoshiro(2840284)
+	Random.seed!(rng, 204820152) # TODO: Remove
+	pts0 = Utils.qmc_points(rng, dim, N_eval0)
+	pde_eval_dict0 = Utils.pde_eval_dict_T()
+	@progress for j in axes(pts0,2)
+		pde_eval = observe(obs_interfaces[fidelity0], pts0[:,j])
+		pde_eval_dict0[pts0[:,j]] = (pde_eval,0.)
+	end
+	push!(biasing_dists[fidelity0], ref_distribution)
+	push!(eval_dicts[fidelity0], pde_eval_dict0)
 end
 
-# ╔═╡ 9ff1fa63-1a92-4ddd-bffd-e69e791d57b8
+# ╔═╡ c9e6ad4e-5eca-4a86-9bbe-da93a7cf377b
 begin
-	function integral_fcn0(x)
-		exp(-temper_beta0*observe(obs_interfaces[1], collect(x))/(2obs_noise_var))
-	end
-	pts0_ref = Utils.qmc_points(rng, dim, N_eval0)
-	eval_dict0 = Dict{Vector{Float64},Float64}()
-	@progress for j in axes(pts0_ref,2)
-		eval_dict0[pts0_ref[:,j]] = integral_fcn0(pts0_ref[:,j])
-	end
-
-	@info "Total evaluations, step 0: $(length(eval_dict0))"
-end
-
-# ╔═╡ 40cddafe-7969-408d-9e01-31439e14eea1
-begin
-	wts0 = [eval_dict0[pts0_ref[:,j]] for j in axes(pts0_ref,2)]
-	pts0_final, wts0_final = max_ESS(pts0_ref, wts0)
+	temper_beta0=0.25
+	pts0_final, wts0_final = Utils.multiple_importance_sampling(dim, temper_beta0, obs_noise_var, biasing_dists[fidelity0], eval_dicts[fidelity0])
+	@info "Level 0: $(length(wts0_final)) total evaluations"
 end
 
 # ╔═╡ 8910481c-c767-426b-a2ae-723be0b1bb97
@@ -233,12 +338,10 @@ create_quad_fig(pts0_final, wts0_final, 0)
 # ╔═╡ 52124005-c74a-47f9-9f52-c55ca8f52da5
 begin
 	total_order_0 = 4
+	L2_0 = 1e-3
+	maxiters_0 = 1_000
 	serialize_prefix_0 = joinpath(serial_prefix, "0/")
-	if use_serialized
-		trimap0 = Utils.deserialize_map(dim, serialize_prefix_0)
-	else
-		trimap0,_ = Utils.TrainTransport_UniformRef(total_order_0, pts0_final, wts0_final, maxiters=30, solver=optimizer, L2_penalty=Returns(1e-0), serialize_prefix=serialize_prefix_0)
-	end
+	trimap0,_ = Utils.TrainTransport_UniformRef(total_order_0, pts0_final, wts0_final, maxiters=maxiters_0, solver=optimizer, L2_penalty=Returns(L2_0), serialize_prefix=serialize_prefix_0)
 end
 
 # ╔═╡ 67f01c1c-0d21-43fa-a496-ce2f28a4961a
@@ -246,17 +349,10 @@ pullback_trimap0 = Utils.PullbackDistribution(trimap0, ref_distribution);
 
 # ╔═╡ e163ffb1-8aa2-4c2f-95f3-5feb9bed793e
 begin
-	pullback_logpdf0 = nothing
-	if use_serialized
-		pullback_logpdf0_fname = Utils.find_most_recent_files(["pullback_logpdf0"], readdir(img_prefix), "jld2")
-		@load joinpath(img_prefix,pullback_logpdf0_fname[]) pullback_logpdf0
-	else
-		pullback_logpdf0 = zeros(size(fine_grid_pullback_mesh_mat,2))
-		Distributions.logpdf!(pullback_logpdf0, pullback_trimap0, fine_grid_pullback_mesh_mat)
-		pullback_logpdf0 = reshape(pullback_logpdf0, ntuple(_->length(fine_grid_pullback), dim))
-		pullback_logpdf0_fname = joinpath(img_prefix,"pullback_logpdf0_$(now()).jld2")
-		@save pullback_logpdf0_fname pullback_logpdf0
-	end
+	pullback_logpdf0 = zeros(size(fine_grid_pullback_mesh_mat,2))
+	Distributions.logpdf!(pullback_logpdf0, pullback_trimap0, fine_grid_pullback_mesh_mat)
+	pullback_logpdf0 = reshape(pullback_logpdf0, ntuple(_->length(fine_grid_pullback), dim))
+
 	marginals_1d_pullback0, marginals_2d_pullback0 = Utils.get_all_marginal_densities(exp.(pullback_logpdf0))
 end
 
@@ -264,10 +360,7 @@ end
 Utils.CreateMarginalDensityPlot(dim, fine_grid_pullback, marginals_1d_pullback0, marginals_2d_pullback0, "pullback_evals0", img_prefix, title=L"S^\sharp_0\eta", hidedecorations=true)
 
 # ╔═╡ ab90d04f-2129-484e-9579-1d9a670862ed
-begin
-	marginals_1d_evals_0, marginals_2d_evals_0 = Utils.get_all_marginal_densities(exp.(-temper_beta0*fine_grid_obs[1]/(2*obs_noise_var)))
-	Utils.CreateMarginalDensityPlot(dim, fine_grid, marginals_1d_evals_0, marginals_2d_evals_0, "target_evals0", img_prefix, title=L"\pi_0", hidedecorations=true)
-end
+target_plot(fidelity0, temper_beta0, 0)
 
 # ╔═╡ 94d86e1b-2cb5-4e08-9ec6-26ea77ded62c
 begin
@@ -275,36 +368,43 @@ begin
 	L"$D_{KL}(\overline{S}_0^\sharp\eta\|\pi_6) = %$kl_0_to_end"
 end
 
+# ╔═╡ bd176b0f-2ad0-48db-b64e-7297492de0dc
+pullback_samples(trimap0, fidelity0, 0)
+
 # ╔═╡ a83dfaa0-3f6c-4129-9d93-f201d7ac947f
-N_samp_pullback0 = 5000; sample_pullback0 = Inverse(trimap0, zeros(0, N_samp_pullback0), rand(Xoshiro(204828), dim, N_samp_pullback0));
+# begin
+# 	N_samp_pullback0 = 5000
+# 	sample_pullback0 = Inverse(trimap0, zeros(0, N_samp_pullback0), rand(Xoshiro(204828), dim, N_samp_pullback0))
+# 	pullback_quad0 = Inverse(trimap0, zeros(0, length(reference_quad_weights[fidelity0])), reference_quad_points[fidelity0])
+# 	pullback_quads[0] = pullback_quad0
+# end
+
+# ╔═╡ c273ad21-8d9d-4363-bb81-f8317132dc82
+# Utils.scattermat(sample_pullback0, lims=(0.,1.), opacity=0.2)
 
 # ╔═╡ 72c5fbc9-3305-48d3-b534-f99a4fa8e05b
 begin
-	temper_beta1 = 0.075
-	tol1 = 1e-2
 	N_eval1 = 100
+	fidelity1 = 2
+	Random.seed!(rng, 28402834) # TODO: Remove. Just need reproducibility for now
+	pts1_ref = Utils.qmc_points(rng, dim, N_eval1)
+	pts1_targ = Inverse(trimap0, zeros(0,N_eval1), pts1_ref)
+	logpdf_pts1 = zeros(N_eval1)
+	logpdf!(logpdf_pts1, pullback_trimap0, pts1_targ)
+	pde_eval_dict1 = Utils.pde_eval_dict_T()
+	@progress for j in 1:N_eval1
+		pde_eval = observe(obs_interfaces[fidelity1],pts1_targ[:,j])
+		pde_eval_dict1[pts1_targ[:,j]] = (pde_eval,logpdf_pts1[j])
+	end
+	push!(biasing_dists[fidelity1], pullback_trimap0)
+	push!(eval_dicts[fidelity1], pde_eval_dict1)
 end
 
-# ╔═╡ 68e79617-748c-46d6-81b9-a52a7f38bc1f
+# ╔═╡ d3f8b91d-2cf0-4a5e-b28b-aefd456e4eca
 begin
-	Random.seed!(rng, 28402834) # TODO: Remove. Just need reproducibility for now
-	integral_fcn1 = create_integral_fcn(temper_beta1, obs_interfaces[1], trimap0, pullback_trimap0)
-	
-	pts1_ref = Utils.qmc_points(rng, dim, N_eval1)
-	eval_dict1 = Dict{Vector{Float64},Float64}()
-	@progress for j in axes(pts1_ref,2)
-		eval_dict1[pts1_ref[:,j]] = integral_fcn1(pts1_ref[:,j])
-	end
-
-	wts1 = [eval_dict1[pts1_ref[:,j]] for j in axes(pts1_ref,2)]
-	wts1 ./= sum(wts1)
-	pts1 = Inverse(trimap0, zeros(0, N_eval1), pts1_ref)
-	@info "Level 1 total evaluations: $(length(eval_dict1))"
-end;
-
-# ╔═╡ 161fef35-4b34-42e9-a87d-3ff663f5065e
-begin
-	pts1_final, wts1_final = max_ESS(pts1, wts1)
+	temper_beta1 = 0.4
+	pts1_final, wts1_final = Utils.multiple_importance_sampling(dim, temper_beta1, obs_noise_var, biasing_dists[fidelity1], eval_dicts[fidelity1])
+	@info "Level 1: $(length(wts1_final)) total evaluations"
 end
 
 # ╔═╡ 9a9b30e7-e671-4c7d-b49e-f03b45207393
@@ -312,13 +412,11 @@ create_quad_fig(pts1_final, wts1_final, 1)
 
 # ╔═╡ ca85129d-b642-4615-ab48-63c183733fa2
 begin
-	total_order_1 = 5
+	total_order_1 = 4
 	serialize_prefix_1 = joinpath(img_prefix, "serial/1/")
-	if use_serialized
-		trimap1 = Utils.deserialize_map(dim, serialize_prefix_1)
-	else
-		trimap1,_ = Utils.TrainTransport_UniformPullbackRef(total_order_1, pts1_final, wts1_final, trimap0, maxiters=25, solver=optimizer, L2_penalty=Returns(1e-1), serialize_prefix=serialize_prefix_1)
-	end
+	L2_1 = 1e-1
+	maxiters_1 = 100
+	trimap1,_ = Utils.TrainTransport_UniformPullbackRef(total_order_1, pts1_final, wts1_final, trimap0, maxiters=maxiters_1, solver=optimizer, L2_penalty=Returns(L2_1), serialize_prefix=serialize_prefix_1)
 end
 
 # ╔═╡ 70d965db-90a7-48a2-a4a9-312e8255eb18
@@ -330,28 +428,18 @@ end
 
 # ╔═╡ 1e14bdd4-bb10-42c4-8c5c-101edbe001fe
 begin
-	pullback_logpdf1 = nothing
-	if use_serialized
-		pullback_logpdf1_fname = Utils.find_most_recent_files(["pullback_logpdf1"], readdir(img_prefix), "jld2")
-		@load joinpath(img_prefix,pullback_logpdf1_fname[]) pullback_logpdf1
-	else
-		pullback_logpdf1 = zeros(size(fine_grid_pullback_mesh_mat,2))
-		Distributions.logpdf!(pullback_logpdf1, pullback_trimap1, fine_grid_pullback_mesh_mat)
-		pullback_logpdf1 = reshape(pullback_logpdf1, ntuple(_->length(fine_grid_pullback), dim))
-		pullback_logpdf1_fname = joinpath(img_prefix,"pullback_logpdf1_$(now()).jld2")
-		@save pullback_logpdf1_fname pullback_logpdf1
-	end
+	pullback_logpdf1 = zeros(size(fine_grid_pullback_mesh_mat,2))
+	Distributions.logpdf!(pullback_logpdf1, pullback_trimap1, fine_grid_pullback_mesh_mat)
+	pullback_logpdf1 = reshape(pullback_logpdf1, ntuple(_->length(fine_grid_pullback), dim))
+
 	marginals_1d_pullback1, marginals_2d_pullback1 = Utils.get_all_marginal_densities(exp.(pullback_logpdf1))
 end;
 
 # ╔═╡ 3d8dc5fe-1829-46db-9217-18ca44bbd186
-Utils.CreateMarginalDensityPlot(dim, fine_grid_pullback, marginals_1d_pullback1, marginals_2d_pullback1, "pullback_evals1", img_prefix, title=L"\overline{S}^\sharp_1\eta", hidedecorations=true)
+Utils.CreateMarginalDensityPlot(dim, fine_grid_pullback, marginals_1d_pullback1, marginals_2d_pullback1, "pullback_evals1", img_prefix, title=L"S_1\eta", hidedecorations=true)
 
 # ╔═╡ 513cfda0-4736-4428-96ab-6bb326e6beee
-begin
-	marginals_1d_evals_1, marginals_2d_evals_1 = Utils.get_all_marginal_densities(exp.(-temper_beta1*fine_grid_obs[1]/(2*obs_noise_var)))
-	Utils.CreateMarginalDensityPlot(dim, fine_grid, marginals_1d_evals_1, marginals_2d_evals_1, "target_evals1", img_prefix, title=L"\pi_1", hidedecorations=true)
-end
+target_plot(fidelity1, temper_beta1, 1)
 
 # ╔═╡ 26beb364-5048-4780-831c-bb058ab5cdd1
 begin
@@ -359,32 +447,43 @@ begin
 	L"$D_{KL}(\overline{S}_1^\sharp\eta\|\pi_6) = %$kl_1_to_end"
 end
 
+# ╔═╡ 58726836-ab3e-4ee6-8a74-faf23d0cfcf6
+# begin
+# 	N_pullback1 = 5000
+# 	pullback_samps1 = Inverse(trimap1_comp, zeros(0, N_pullback1), rand(Xoshiro(204828), dim, N_pullback1))
+# 	pullback_quad1 = Inverse(trimap1_comp, zeros(0, length(reference_quad_weights[fidelity1])), reference_quad_points[fidelity1])
+# 	pullback_quads[1] = pullback_quad1
+# end
+
+# ╔═╡ 54254796-c289-4e89-9f3e-0b3bc82c425d
+# Utils.scattermat(pullback_samps2, lims=(0.,1.), opacity=0.15, markersize=4)
+
+# ╔═╡ da4dc58d-3e6e-4b2c-a889-a446d4327cf8
+pullback_samples(trimap1_comp, fidelity1, 1)
+
 # ╔═╡ 5bb4379d-7167-4953-b837-43e5464d02a8
 begin
-	tol2 = 1e-2
-	temper_beta2 = 0.5
-	N_eval2 = 100
-end
-
-# ╔═╡ 99e4934c-8869-4936-a743-7f0b77eab75e
-begin
-	Random.seed!(rng, 2948204) #TODO: Remove, just needed for now
-	integral_fcn2 = create_integral_fcn(temper_beta2, obs_interfaces[2], trimap1_comp, pullback_trimap1)
-	
+	N_eval2 = 50
+	fidelity2 = 2
+	Random.seed!(rng, 75721894) #TODO: Remove, just needed for now
 	pts2_ref = Utils.qmc_points(rng, dim, N_eval2)
-	eval_dict2 = Dict{Vector{Float64},Float64}()
-	@progress for j in axes(pts2_ref,2)
-		eval_dict2[pts2_ref[:,j]] = integral_fcn2(pts2_ref[:,j])
+	pts2_targ = Inverse(trimap1_comp, zeros(0,N_eval2), pts2_ref)
+	logpdf_pts2 = zeros(N_eval2)
+	logpdf!(logpdf_pts2, pullback_trimap1, pts2_targ)
+	pde_eval_dict2 = Utils.pde_eval_dict_T()
+	@progress for j in 1:N_eval2
+		pde_eval = observe(obs_interfaces[fidelity2],pts2_targ[:,j])
+		pde_eval_dict2[pts2_targ[:,j]] = (pde_eval,logpdf_pts2[j])
 	end
-
-	wts2 = [eval_dict2[pts2_ref[:,j]] for j in axes(pts2_ref,2)]
-	wts2 ./= sum(wts2)
-	pts2 = Inverse(trimap1_comp, zeros(0, N_eval2), pts2_ref)
-	@info "Level 2 total evaluations: $(length(eval_dict2))"
+	push!(biasing_dists[fidelity2], pullback_trimap1)
+	push!(eval_dicts[fidelity2], pde_eval_dict2)
 end
 
-# ╔═╡ 6306dc44-ebe1-47e1-b502-769234e42806
-pts2_final, wts2_final = max_ESS(pts2, wts2)
+# ╔═╡ 5d0f90ba-268e-4691-9146-2ba87313341c
+begin
+	temper_beta2 = 0.5
+	pts2_final, wts2_final = Utils.multiple_importance_sampling(dim, temper_beta2, obs_noise_var, biasing_dists[fidelity2], eval_dicts[fidelity2])
+end
 
 # ╔═╡ c5a9edb8-0e3a-4e0c-951a-20cecb6e52a4
 create_quad_fig(pts2_final, wts2_final, 2)
@@ -392,34 +491,27 @@ create_quad_fig(pts2_final, wts2_final, 2)
 # ╔═╡ 06dea2c7-f47a-4205-8956-9bdbaf45b2ca
 begin
 	total_order_2 = 4
+	maxiters_2 = 1_000
+	L2_2 = 1e-3
 	serialize_prefix_2 = joinpath(img_prefix, "serial/2/")
-	if use_serialized
-		trimap2 = Utils.deserialize_map(dim, serialize_prefix_2)
-	else
-		trimap2,_ = Utils.TrainTransport_UniformPullbackRef(total_order_2, pts2_final, wts2_final, trimap1_comp, maxiters=50, solver=optimizer, L2_penalty=Returns(1e-7), serialize_prefix=serialize_prefix_2)
-	end
+	trimap2,_ = Utils.TrainTransport_UniformRef(total_order_2, pts2_final, wts2_final, maxiters=maxiters_2, solver=optimizer, L2_penalty=Returns(L2_2), serialize_prefix=serialize_prefix_2)
 end
 
 # ╔═╡ 4c29437a-ce14-4c4f-8aa2-63b1010d24ed
 begin
-	trimap2_comp = ComposedMap([trimap2, trimap1, trimap0])
+	trimap2_comp = trimap2 #ComposedMap([trimap2, trimap1, trimap0])
 	pullback_trimap2 = Utils.PullbackDistribution(trimap2_comp, ref_distribution)
 	md"Now we create $\overline{S}_2 = \overline{S}_1\circ S_2$"
 end
 
+# ╔═╡ 64cd9031-cf69-423e-b16e-6af8fbfbeb70
+Int(numCoeffs(trimap2)), length(wts2_final)
+
 # ╔═╡ fc8df1a3-0383-4979-89b8-8dd79c5272be
 begin
-	pullback_logpdf2 = nothing
-	if use_serialized
-		pullback_logpdf2_fname = Utils.find_most_recent_files(["pullback_logpdf2"], readdir(img_prefix), "jld2")
-		@load joinpath(img_prefix,pullback_logpdf2_fname[]) pullback_logpdf2
-	else
-		pullback_logpdf2 = zeros(size(fine_grid_pullback_mesh_mat,2))
-		Distributions.logpdf!(pullback_logpdf2, pullback_trimap2, fine_grid_pullback_mesh_mat)
-		pullback_logpdf2 = reshape(pullback_logpdf2, ntuple(Returns(N_pullback_1d), dim))
-		pullback_logpdf2_fname = joinpath(img_prefix,"pullback_logpdf2_$(now()).jld2")
-		@save pullback_logpdf2_fname pullback_logpdf2
-	end
+	pullback_logpdf2 = zeros(size(fine_grid_pullback_mesh_mat,2))
+	Distributions.logpdf!(pullback_logpdf2, pullback_trimap2, fine_grid_pullback_mesh_mat)
+	pullback_logpdf2 = reshape(pullback_logpdf2, ntuple(Returns(N_pullback_1d), dim))
 	marginals_1d_pullback2, marginals_2d_pullback2 = Utils.get_all_marginal_densities(exp.(pullback_logpdf2))
 end
 
@@ -427,74 +519,77 @@ end
 Utils.CreateMarginalDensityPlot(dim, fine_grid_pullback, marginals_1d_pullback2, marginals_2d_pullback2, "pullback_evals2", img_prefix, title=L"\overline{S}^\sharp_2\eta", hidedecorations=true)
 
 # ╔═╡ 74d6d989-e07a-4bdb-bf40-7f8e47b634fe
+target_plot(fidelity2, temper_beta2, 2)
+
+# ╔═╡ 6f89efd6-eb60-4c55-a680-c62917ba4a90
 begin
-	marginals_1d_evals_2, marginals_2d_evals_2 = Utils.get_all_marginal_densities(exp.(-temper_beta2*fine_grid_obs[2]/(2*obs_noise_var)))
-	Utils.CreateMarginalDensityPlot(dim, fine_grid, marginals_1d_evals_2, marginals_2d_evals_2, "target_evals2", img_prefix, title=L"\pi_2", hidedecorations=true)
+	kl_2_to_end = calculate_reverse_KL(pullback_trimap2, reference_quad_points[end], reference_quad_weights[end], reference_quad_evals[end], 1., obs_noise_var)
+	L"$D_{KL}(S_2^\sharp\eta\|\pi_6) = %$kl_2_to_end"
 end
+
+# ╔═╡ 2db5c949-d693-4893-8eef-d943472423b4
+pullback_samples(trimap2_comp, fidelity2, 2)
+
+# ╔═╡ 08968bd6-8226-4d8e-bbb9-3fbac446175e
+# begin
+# 	N_pullback2 = 5000
+# 	pullback_samps2 = Inverse(trimap2_comp, zeros(0,N_pullback2), rand(Xoshiro(280248), dim, N_pullback2))
+# 	pullback_quad2 = Inverse(trimap2_comp, zeros(0, length(reference_quad_weights[fidelity2])), reference_quad_points[fidelity2])
+# 	pullback_quads[2] = pullback_quad2
+# end
+
+# ╔═╡ f5df0f99-9bfe-4ad5-b03c-b8ac220a6ed6
+# Utils.scattermat(pullback_samps2, opacity=0.2, markersize=4, lims=(0.,1.))
 
 # ╔═╡ 554f6b74-c564-4020-92bc-fdf5b96d9d9f
 begin
-	tol3 = 1e-2
-	temper_beta3 = 0.6
-	N_eval3 = 100 #typemax(Int)
-end
-
-# ╔═╡ 99a6cf56-61b9-4706-8a4b-4c071724ab1d
-begin
-	Random.seed!(rng, 745826) #TODO: Remove, just needed for now
-	integral_fcn3 = create_integral_fcn(temper_beta3, obs_interfaces[3], trimap2_comp, pullback_trimap2)
-
+	N_eval3 = 100
+	fidelity3 = 3
+	Random.seed!(rng, 7578572) #TODO: Remove, just needed for now
 	pts3_ref = Utils.qmc_points(rng, dim, N_eval3)
-	eval_dict3 = Dict{Vector{Float64},Float64}()
-	@progress for j in axes(pts3_ref,2)
-		eval_dict3[pts3_ref[:,j]] = integral_fcn3(pts3_ref[:,j])
+	pts3_targ = Inverse(trimap2_comp, zeros(0,N_eval3), pts3_ref)
+	logpdf_pts3 = zeros(N_eval3)
+	logpdf!(logpdf_pts3, pullback_trimap2, pts3_targ)
+	pde_eval_dict3 = Utils.pde_eval_dict_T()
+	@progress for j in 1:N_eval3
+		pde_eval = observe(obs_interfaces[fidelity2], pts3_targ[:,j])
+		pde_eval_dict3[pts3_targ[:,j]] = (pde_eval, logpdf_pts3[j])
 	end
-	
-	wts3 = [eval_dict3[pts3_ref[:,j]] for j in axes(pts3_ref,2)]
-	pts3 = Inverse(trimap2_comp, zeros(0, N_eval3), pts3_ref)
-	@info "Level 3 total evaluations: $(length(eval_dict3))"
+	push!(biasing_dists[fidelity3], pullback_trimap2)
+	push!(eval_dicts[fidelity3], pde_eval_dict3)
 end
 
-# ╔═╡ d3c3d6ba-daa9-4b37-ae63-977bc0d79206
-pts3_final, wts3_final = max_ESS(pts3, wts3)
-
-# ╔═╡ 28ac1661-1267-4447-a658-7ffec730c7da
-wts3_final ./= sum(wts3_final)
+# ╔═╡ ba6bd178-cdee-4ead-a8c2-b38b88edbd0e
+begin
+	temper_beta3 = 0.55
+	pts3_final, wts3_final = Utils.multiple_importance_sampling(dim, temper_beta3, obs_noise_var, biasing_dists[fidelity3], eval_dicts[fidelity3])
+	@info "Total evaluations, step 3: $(length(wts3_final))"
+end
 
 # ╔═╡ 372d3efe-41e5-4799-96aa-0c8b92f624e1
 create_quad_fig(pts3_final, wts3_final, 3)
 
 # ╔═╡ 9d970a78-3593-4c27-af6d-3fcc7a91ca63
 begin
-	total_order_3 = 3
+	total_order_3 = 4
+	L2_3 = 1e-1
+	maxiters_3 = 500
 	serialize_prefix_3 = joinpath(img_prefix, "serial/3/")
-	if use_serialized
-		trimap3 = Utils.deserialize_map(dim, serialize_prefix_3)
-	else
-		trimap3,_ = Utils.TrainTransport_UniformPullbackRef(total_order_3, pts3_final, wts3_final, trimap2_comp, maxiters=50, solver=optimizer, L2_penalty=Returns(1e-7), serialize_prefix=serialize_prefix_3)
-	end
+	trimap3,_ = Utils.TrainTransport_UniformPullbackRef(total_order_3, pts3_final, wts3_final, trimap2_comp, maxiters=maxiters_3, solver=optimizer, L2_penalty=Returns(L2_3), serialize_prefix=serialize_prefix_3)
 end
 
 # ╔═╡ 367e0455-666c-4e1d-b7b9-1bff5bd594df
 begin
-	trimap3_comp = ComposedMap([trimap3, trimap2, trimap1, trimap0])
+	trimap3_comp = ComposedMap([trimap3, trimap2_comp]) #ComposedMap([trimap3, trimap2, trimap1, trimap0])
 	pullback_trimap3 = Utils.PullbackDistribution(trimap3_comp, ref_distribution)
 	md"Now we create $\overline{S}_3 = \overline{S}_2\circ S_3$"
 end
 
 # ╔═╡ 5ba922c8-2d98-42be-8b8d-0078451859df
 begin
-	pullback_logpdf3 = nothing
-	if use_serialized
-		pullback_logpdf3_fname = Utils.find_most_recent_files(["pullback_logpdf3"], readdir(img_prefix), "jld2")
-		@load joinpath(img_prefix,pullback_logpdf3_fname[]) pullback_logpdf3
-	else
-		pullback_logpdf3 = zeros(size(fine_grid_pullback_mesh_mat,2))
-		Distributions.logpdf!(pullback_logpdf3, pullback_trimap3, fine_grid_pullback_mesh_mat)
-		pullback_logpdf3 = reshape(pullback_logpdf3, ntuple(Returns(N_pullback_1d), dim))
-		pullback_logpdf3_fname = joinpath(img_prefix,"pullback_logpdf3_$(now()).jld2")
-		@save pullback_logpdf3_fname pullback_logpdf3
-	end
+	pullback_logpdf3 = zeros(size(fine_grid_pullback_mesh_mat,2))
+	Distributions.logpdf!(pullback_logpdf3, pullback_trimap3, fine_grid_pullback_mesh_mat)
+	pullback_logpdf3 = reshape(pullback_logpdf3, ntuple(Returns(N_pullback_1d), dim))
 	marginals_1d_pullback3, marginals_2d_pullback3 = Utils.get_all_marginal_densities(exp.(pullback_logpdf3))
 end
 
@@ -502,10 +597,10 @@ end
 Utils.CreateMarginalDensityPlot(dim, fine_grid_pullback, marginals_1d_pullback3, marginals_2d_pullback3, "pullback_evals3", img_prefix, title=L"\overline{S}^\sharp_3\eta", hidedecorations=true)
 
 # ╔═╡ d8881047-8adf-4dc8-9f45-65668711a08c
-begin
-	marginals_1d_evals_3, marginals_2d_evals_3 = Utils.get_all_marginal_densities(exp.(-temper_beta3*fine_grid_obs[3]/(2*obs_noise_var)))
-	Utils.CreateMarginalDensityPlot(dim, fine_grid, marginals_1d_evals_3, marginals_2d_evals_3, "target_evals3", img_prefix, title=L"\pi_3", hidedecorations=true)
-end
+target_plot(fidelity3, temper_beta3, 3)
+
+# ╔═╡ 58849336-1ec1-4085-9cf7-fdcd3b9563ed
+pullback_samples(trimap3_comp, fidelity3, 3)
 
 # ╔═╡ 91e6271f-23a1-4885-bc9e-8e3b1285e869
 begin
@@ -513,69 +608,66 @@ begin
 	L"$D_{KL}(\overline{S}_3^\sharp\eta\|\pi_6) = %$kl_3_to_end"
 end
 
+# ╔═╡ 7f371bbc-e924-415d-a290-194d04af1d7d
+# begin
+# 	N_pullback3 = 5000
+# 	pullback_samps3 = Inverse(trimap3_comp, zeros(0, N_pullback3), rand(Xoshiro(280248), dim, N_pullback3))
+# 	pullback_quad3 = Inverse(trimap3_comp, zeros(0, length(reference_quad_weights[fidelity3])), reference_quad_points[fidelity3])
+# 	pullback_quads[3] = pullback_quad3
+# end
+
+# ╔═╡ 0c161ddb-2a1e-4ab8-b2f8-c33c959f6e44
+# Utils.scattermat(pullback_samps3, opacity=0.2, markersize=4, lims=(0.,1.))
+
 # ╔═╡ b2b5050b-6414-48cf-9cd2-4ee3971a17d8
 begin
-	tol4 = 1e-2
-	temper_beta4 = 0.8
-	N_eval4 = 100 #typemax(Int)
-end
-
-# ╔═╡ 9bb443ef-7912-434d-8480-db0da7b24eaa
-begin
+	N_eval4 = 75
+	fidelity4 = 3
 	Random.seed!(rng, 626491) #TODO: Remove, just needed for now
-	integral_fcn4 = create_integral_fcn(temper_beta4, obs_interfaces[3], trimap3_comp, pullback_trimap3)
-	
 	pts4_ref = Utils.qmc_points(rng, dim, N_eval4)
-	eval_dict4 = Dict{Vector{Float64},Float64}()
-	@progress for j in axes(pts4_ref,2)
-		eval_dict4[pts4_ref[:,j]] = integral_fcn4(pts4_ref[:,j])
+	pts4_targ = Inverse(trimap3_comp, zeros(0,N_eval4), pts4_ref)
+	logpdf_pts4 = zeros(N_eval4)
+	logpdf!(logpdf_pts4, pullback_trimap3, pts4_targ)
+	pde_eval_dict4 = Utils.pde_eval_dict_T()
+	@progress for j in 1:N_eval4
+		pde_eval = observe(obs_interfaces[fidelity4], pts4_targ[:,j])
+		pde_eval_dict4[pts4_targ[:,j]] = (pde_eval, logpdf_pts4[j])
 	end
-	
-	wts4 = [eval_dict4[pts4_ref[:,j]] for j in axes(pts4_ref,2)]
-	pts4 = Inverse(trimap3_comp, zeros(0, N_eval4), pts4_ref)
-	@info "Level 4 total evaluations: $(length(eval_dict4))"
+	push!(biasing_dists[fidelity4], pullback_trimap3)
+	push!(eval_dicts[fidelity4], pde_eval_dict4)
 end
 
-# ╔═╡ 4967b49b-bfb4-4027-9399-4eeaf0e3ca8d
-pts4_final, wts4_final = max_ESS(pts4, wts4)
-
-# ╔═╡ 192acfca-c9ad-4f9e-8f0c-9ddba31bf7ad
-wts4_final ./= sum(wts4_final)
+# ╔═╡ a4710459-8cae-442c-8023-1ecc38ee077d
+begin
+	temper_beta4 = 0.75
+	pts4_final, wts4_final = Utils.multiple_importance_sampling(dim, temper_beta4, obs_noise_var, biasing_dists[fidelity4], eval_dicts[fidelity4])
+	@info "Total evaluations, step 4: $(length(wts4_final))"
+end
 
 # ╔═╡ 5cb2cd8e-68b9-455f-a260-870c4b9febb6
 create_quad_fig(pts4_final, wts4_final, 4)
 
 # ╔═╡ 3d62c797-da94-4c89-aac0-c8833e27825a
 begin
-	total_order_4 = 4
+	total_order_4 = 5
+	L2_4 = 1e-2
+	maxiters_4 = 1000
 	serialize_prefix_4 = joinpath(img_prefix, "serial/4/")
-	if use_serialized
-		trimap4 = Utils.deserialize_map(dim, serialize_prefix_4)
-	else
-		trimap4,_ = Utils.TrainTransport_UniformPullbackRef(total_order_4, pts4_final, wts4_final, trimap3_comp, maxiters=100, solver=optimizer, L2_penalty=Returns(1e-3), serialize_prefix=serialize_prefix_4)
-	end
+	trimap4,_ = Utils.TrainTransport_UniformRef(total_order_4, pts4_final, wts4_final, maxiters=maxiters_4, solver=optimizer, L2_penalty=Returns(L2_4), serialize_prefix=serialize_prefix_4)
 end
 
 # ╔═╡ 2e2cda05-7323-4e90-9cb0-7f742006e459
 begin
-	trimap4_comp = ComposedMap([trimap4, trimap3, trimap2, trimap1, trimap0])
+	trimap4_comp = trimap4 #ComposedMap([trimap4, trimap3, trimap2, trimap1, trimap0])
 	pullback_trimap4 = Utils.PullbackDistribution(trimap4_comp, ref_distribution)
 	md"Now we create $\overline{S}_4 = \overline{S}_3\circ S_4$"
 end
 
 # ╔═╡ 124792a4-d6f1-4ddb-98d1-c970affdb126
 begin
-	pullback_logpdf4 = nothing
-	if use_serialized
-		pullback_logpdf4_fname = Utils.find_most_recent_files(["pullback_logpdf4"], readdir(img_prefix), "jld2")
-		@load joinpath(img_prefix,pullback_logpdf4_fname[]) pullback_logpdf4
-	else
-		pullback_logpdf4 = zeros(size(fine_grid_pullback_mesh_mat,2))
-		Distributions.logpdf!(pullback_logpdf4, pullback_trimap4, fine_grid_pullback_mesh_mat)
-		pullback_logpdf4 = reshape(pullback_logpdf4, ntuple(_->length(fine_grid_pullback), dim))
-		pullback_logpdf4_fname = joinpath(img_prefix,"pullback_logpdf4_$(now()).jld2")
-		@save pullback_logpdf4_fname pullback_logpdf4
-	end
+	pullback_logpdf4 = zeros(size(fine_grid_pullback_mesh_mat,2))
+	Distributions.logpdf!(pullback_logpdf4, pullback_trimap4, fine_grid_pullback_mesh_mat)
+	pullback_logpdf4 = reshape(pullback_logpdf4, ntuple(_->length(fine_grid_pullback), dim))
 	marginals_1d_pullback4, marginals_2d_pullback4 = Utils.get_all_marginal_densities(exp.(pullback_logpdf4))
 end
 
@@ -583,10 +675,21 @@ end
 Utils.CreateMarginalDensityPlot(dim, fine_grid_pullback, marginals_1d_pullback4, marginals_2d_pullback4, "pullback_evals4", img_prefix, title=L"\overline{S}^\sharp_4\eta", hidedecorations=true)
 
 # ╔═╡ eab00444-53e7-4aca-8292-3594a63666db
-begin
-	marginals_1d_evals_4, marginals_2d_evals_4 = Utils.get_all_marginal_densities(exp.(-temper_beta4*fine_grid_obs[3]/(2*obs_noise_var)))
-	Utils.CreateMarginalDensityPlot(dim, fine_grid, marginals_1d_evals_4, marginals_2d_evals_4, "target_evals4", img_prefix, title=L"\pi_4", hidedecorations=true)
-end
+target_plot(fidelity4, temper_beta4, 4)
+
+# ╔═╡ 0db43618-5483-48ba-bea1-33e84448667e
+pullback_samples(trimap4_comp, fidelity4, 4)
+
+# ╔═╡ f1f4e966-3d77-47bf-8472-85c50e7283d4
+# begin
+# 	N_pullback4 = 5000
+# 	pullback_samps4 = Inverse(trimap4_comp, zeros(0, N_pullback4), rand(Xoshiro(280248), dim, N_pullback4))
+# 	pullback_quad4 = Inverse(trimap4_comp, zeros(0, length(reference_quad_weights[fidelity4])), reference_quad_points[fidelity4])
+# 	pullback_quads[4] = pullback_quad4
+# end
+
+# ╔═╡ 21bb9d9a-6269-497f-a1be-0948e6ded6c4
+# Utils.scattermat(pullback_samps4, opacity=0.2, markersize=4, lims=(0.,1.))
 
 # ╔═╡ 1a3663e9-686a-4b94-8d9b-f2cb9dab41ad
 begin
@@ -594,95 +697,58 @@ begin
 	L"$D_{KL}(\overline{S}_4^\sharp\eta\|\pi_6) = %$kl_4_to_end"
 end
 
-# ╔═╡ 23e6a4e0-bdfe-4b45-bf2f-d20e116e05f9
-"Create nested leja rule on [0,1] without zero weights"
-function leja01_closed_nested_new(level)
-	leja01_closed_nested(level+(level>1))
-end
-
 # ╔═╡ 2a60aa0c-4aec-4f54-a5d5-cdc81d338dcb
 begin
-	temper_beta5 = 0.9
-	N_eval5 = 100
-	tol5=1e-2
-end
-
-# ╔═╡ 5af8ea11-ebc2-488b-8e20-34203204ae62
-begin
+	N_eval5 = 50
+	fidelity5 = 3
 	Random.seed!(rng, 1018294) #TODO: Remove, just needed for now
-	integral_fcn5 = create_integral_fcn(temper_beta5, obs_interfaces[3], trimap4_comp, pullback_trimap4)
-	
 	pts5_ref = Utils.qmc_points(rng, dim, N_eval5)
-	eval_dict5 = Dict{Vector{Float64},Float64}()
-	@progress for j in axes(pts5_ref,2)
-		eval_dict5[pts5_ref[:,j]] = integral_fcn5(pts5_ref[:,j])
+	pts5_targ = Inverse(trimap4_comp, zeros(0,N_eval5), pts5_ref)
+	logpdf_pts5 = zeros(N_eval5)
+	logpdf!(logpdf_pts5, pullback_trimap4, pts5_targ)
+	pde_eval_dict5 = Utils.pde_eval_dict_T()
+	@progress for j in 1:N_eval5
+		pde_eval = observe(obs_interfaces[fidelity5], pts5_targ[:,j])
+		pde_eval_dict5[pts5_targ[:,j]] = (pde_eval, logpdf_pts5[j])
 	end
-	
-	wts5 = [eval_dict5[pts5_ref[:,j]] for j in axes(pts5_ref,2)]
-	pts5 = Inverse(trimap4_comp, zeros(0, N_eval5), pts5_ref)
-	
-	@info "Level 5 total evaluations: $(length(eval_dict5))"
+	push!(biasing_dists[fidelity5], pullback_trimap4)
+	push!(eval_dicts[fidelity5], pde_eval_dict5)
 end
 
-# ╔═╡ 4102eb73-e37a-4c40-b042-4e68bb49243f
-pts5_final, wts5_final = max_ESS(pts5, wts5)
-
-# ╔═╡ 76c3bfa2-3825-4804-a9c9-c79a157a6c3b
-wts5_final ./= sum(wts5_final)
-
-# ╔═╡ e05eb9d8-5c9e-4da1-a7a5-7fd6f5daad97
-# begin
-# 	integral_fcn5 = create_integral_fcn(temper_beta5, obs_interfaces[3], trimap4_comp, pullback_trimap4)
-# 	mset5 = MultiIndexing.CreateTotalOrder(dim, 1)
-# 	asg5 = AdaptiveSparseGrid(mset5, leja01_closed_nested_new, tol=tol5, max_fcn_evals=N_eval5)
-# 	result5, eval_dict5, final_pts5_ref, final_wts5_ref = adaptiveIntegrate!(asg5, integral_fcn5, verbose=true)
-# 	wts5_final = [eval_dict5[final_pts5_ref[:,j]] for j in axes(final_pts5_ref,2)]
-# 	wts5_final ./= sum(wts5_final)
-# 	pts5_final = Inverse(trimap4_comp, zeros(0, length(final_wts5_ref)), final_pts5_ref)
-# 	@info "Level 5 total evaluations: $(length(eval_dict5))"
-# 	@info "" length(eval_dict5)
-# end
+# ╔═╡ 8e46a10f-e193-4d84-87b8-5037bced98e6
+begin
+	temper_beta5 = 0.85
+	pts5_final, wts5_final = Utils.multiple_importance_sampling(dim, temper_beta5, obs_noise_var, biasing_dists[fidelity5], eval_dicts[fidelity5])
+	@info "Total evaluations, step 5: $(length(wts5_final))"
+end
 
 # ╔═╡ c0accf21-63bb-4e78-8998-8aca6ad87eca
 create_quad_fig(pts5_final, wts5_final, 5)
 
 # ╔═╡ bf9b8786-2ef2-4b7e-97b2-27922a5c2578
 begin
-	total_order_5 = 3
+	total_order_5 = 6
+	L2_5 = 1e-3
+	maxiters_5 = 1_000
 	serialize_prefix_5 = joinpath(img_prefix, "serial/5/")
-	if !use_serialized
-		trimap5 = Utils.deserialize_map(dim, serialize_prefix_5)
-	else
-		trimap5,_ = Utils.TrainTransport_UniformPullbackRef(total_order_5, pts5_final, wts5_final, trimap4_comp, maxiters=20, solver=optimizer, L2_penalty=Returns(1e-1), serialize_prefix=serialize_prefix_5)
-	end
+	trimap5,_ = Utils.TrainTransport_UniformRef(total_order_5, pts5_final, wts5_final, maxiters=maxiters_5, solver=optimizer, L2_penalty=Returns(L2_5), serialize_prefix=serialize_prefix_5)
 end
+
+# ╔═╡ 7a11d5bb-ec5d-4a43-9ac2-38859f3b71fd
+length(wts5_final), Int(numCoeffs(trimap5))
 
 # ╔═╡ f1a09fd3-1005-4108-8458-9c3085f99a57
 begin
-	trimap5_comp = ComposedMap([trimap5, trimap4, trimap3, trimap2, trimap1, trimap0])
+	trimap5_comp = trimap5 # ComposedMap([trimap5, trimap4_comp])
 	pullback_trimap5 = Utils.PullbackDistribution(trimap5_comp, ref_distribution)
 	md"Now we create $\overline{S}_5 = \overline{S}_4\circ S_5$"
 end
 
-# ╔═╡ 6f89efd6-eb60-4c55-a680-c62917ba4a90
-begin
-	kl_2_to_end = calculate_reverse_KL(pullback_trimap5, reference_quad_points[end], reference_quad_weights[end], reference_quad_evals[end], 1., obs_noise_var)
-	L"$D_{KL}(\overline{S}_2^\sharp\eta\|\pi_6) = %$kl_2_to_end"
-end
-
 # ╔═╡ a8eccd02-4573-4a57-aff4-172d29018c27
 begin
-	pullback_logpdf5 = nothing
-	if !use_serialized
-		pullback_logpdf5_fname = Utils.find_most_recent_files(["pullback_logpdf5"], readdir(img_prefix), "jld2")
-		@load joinpath(img_prefix,pullback_logpdf5_fname[]) pullback_logpdf5
-	else
-		pullback_logpdf5 = zeros(size(fine_grid_pullback_mesh_mat,2))
-		Distributions.logpdf!(pullback_logpdf5, pullback_trimap5, fine_grid_pullback_mesh_mat)
-		pullback_logpdf5 = reshape(pullback_logpdf5, ntuple(_->length(fine_grid_pullback), dim))
-		pullback_logpdf5_fname = joinpath(img_prefix,"pullback_logpdf5_$(now()).jld2")
-		@save pullback_logpdf5_fname pullback_logpdf5
-	end
+	pullback_logpdf5 = zeros(size(fine_grid_pullback_mesh_mat,2))
+	Distributions.logpdf!(pullback_logpdf5, pullback_trimap5, fine_grid_pullback_mesh_mat)
+	pullback_logpdf5 = reshape(pullback_logpdf5, ntuple(_->length(fine_grid_pullback), dim))
 	marginals_1d_pullback5, marginals_2d_pullback5 = Utils.get_all_marginal_densities(exp.(pullback_logpdf5))
 end
 
@@ -690,10 +756,7 @@ end
 Utils.CreateMarginalDensityPlot(dim, fine_grid_pullback, marginals_1d_pullback5, marginals_2d_pullback5, "pullback_evals5", img_prefix, title=L"\overline{S}^\sharp_5\eta", hidedecorations=true)
 
 # ╔═╡ cbf82fe9-e1d5-4aea-9136-73756395c336
-begin
-	marginals_1d_evals_5, marginals_2d_evals_5 = Utils.get_all_marginal_densities(exp.(-temper_beta5*fine_grid_obs[3]/(2*obs_noise_var)))
-	Utils.CreateMarginalDensityPlot(dim, fine_grid, marginals_1d_evals_5, marginals_2d_evals_5, "target_evals5", img_prefix, title=L"\pi_5", hidedecorations=true)
-end
+target_plot(fidelity5, temper_beta5, 5)
 
 # ╔═╡ b2458b5c-0e5c-41a2-a7e9-8547ca2b5d36
 begin
@@ -701,35 +764,43 @@ begin
 	L"$D_{KL}(\overline{S}_5^\sharp\eta\|\pi_6) = %$kl_5_to_end"
 end
 
+# ╔═╡ ee62006e-3b5e-4fa6-90ad-842dcfc90717
+pullback_samples(trimap5_comp, fidelity5, 5)
+
+# ╔═╡ b613f064-800f-4d7c-acd4-2341e7337c34
+# begin
+# 	N_pullback5 = 5000
+# 	pullback_samps5 = Inverse(trimap5_comp, zeros(0, N_pullback5), rand(Xoshiro(280248), dim, N_pullback5))
+# 	pullback_quad5 = Inverse(trimap5_comp, zeros(0, length(reference_quad_weights[fidelity5])), reference_quad_points[fidelity5])
+# 	pullback_quads[5] = pullback_quad5
+# end
+
+# ╔═╡ 48da0f52-6cae-4236-a81c-19f66158f0c9
+# Utils.scattermat(pullback_samps4, opacity=0.2, markersize=4, lims=(0.,1.))
+
 # ╔═╡ 025c6e16-1879-4457-a0de-e0cf5b969bc8
 begin
-	temper_beta6 = 1.0
-	N_eval6=typemax(Int)
-	tol6=3e-2
+	N_eval6 = 100
+	fidelity6 = 3
+	Random.seed!(rng, 56218562) #TODO: Remove, just needed for now
+	pts6_ref = Utils.qmc_points(rng, dim, N_eval6)
+	pts6_targ = Inverse(trimap5_comp, zeros(0,N_eval6), pts6_ref)
+	logpdf_pts6 = zeros(N_eval6)
+	logpdf!(logpdf_pts6, pullback_trimap5, pts6_targ)
+	pde_eval_dict6 = Utils.pde_eval_dict_T()
+	@progress for j in 1:N_eval6
+		pde_eval = observe(obs_interfaces[fidelity6], pts6_targ[:,j])
+		pde_eval_dict6[pts6_targ[:,j]] = (pde_eval, logpdf_pts6[j])
+	end
+	push!(biasing_dists[fidelity6], pullback_trimap5)
+	push!(eval_dicts[fidelity6], pde_eval_dict6)
 end
 
-# ╔═╡ c025f020-a302-4910-b438-5393cd36e7c5
-"Create nested leja rule on (0,1) without zero weights"
-function leja01_open_nested_new(level)
-	leja01_open(level+1+(level>0)*4)
-end
-
-# ╔═╡ cc07741f-2b96-448f-bf7a-687596d80c00
+# ╔═╡ 735133f0-61a6-45ab-9e72-66f9ee97c442
 begin
-	integral_fcn6 = create_integral_fcn(temper_beta6, obs_interfaces[3], trimap5_comp, pullback_trimap5)
-	mset6 = MultiIndexing.CreateTotalOrder(dim, 1)
-	asg6 = AdaptiveSparseGrid(mset6, gausspatterson01_nested, tol=tol6, max_fcn_evals=N_eval6)
-	result6, eval_dict6, final_pts6_ref, final_wts6_ref = adaptiveIntegrate!(asg6, integral_fcn6, verbose=true)
-	
-	@info "" length(eval_dict6)
-end
-
-# ╔═╡ 45a00474-91ab-424c-8099-472c39f82fd8
-begin
-	wts6_final = [eval_dict6[final_pts6_ref[:,j]] for j in axes(final_pts6_ref,2)]
-	wts6_final ./= sum(wts6_final)
-	pts6_final = Inverse(trimap5_comp, zeros(0, length(final_wts6_ref)), final_pts6_ref)
-	@info "Level 6 total evaluations: $(length(eval_dict6))"
+	temper_beta6 = 0.95
+	pts6_final, wts6_final = Utils.multiple_importance_sampling(dim, temper_beta6, obs_noise_var, biasing_dists[fidelity6], eval_dicts[fidelity6])
+	@info "Total evaluations, step 6: $(length(wts6_final))"
 end
 
 # ╔═╡ f0218058-d1a4-4b70-b1dd-0aa0375bf47c
@@ -755,78 +826,176 @@ create_quad_fig(pts6_final, wts6_final, 6)
 
 # ╔═╡ 7b21a62a-b0c9-4fd5-9fab-4a4b20dd2c30
 begin
-	total_order_6 = 4
+	total_order_6 = 6
+	L2_6 = 1e-3
+	maxiters_6 = 1_000
 	serialize_prefix_6 = joinpath(img_prefix, "serial/6/")
-	if !use_serialized
-		trimap6 = Utils.deserialize_map(dim, serialize_prefix_6)
-	else
-		trimap6,_ = Utils.TrainTransport_UniformPullbackRef(total_order_6, pts6_final, wts6_final, trimap5_comp, maxiters=20, solver=optimizer, L2_penalty=Returns(1e-7), serialize_prefix=serialize_prefix_6)
-	end
+	trimap6,_ = Utils.TrainTransport_UniformRef(total_order_6, pts6_final, wts6_final, maxiters=maxiters_6, solver=optimizer, L2_penalty=Returns(L2_6), serialize_prefix=serialize_prefix_6)
 end
 
 # ╔═╡ 61e98f1b-0068-46d4-a804-253eb6625009
 begin
-	trimap6_comp = ComposedMap([trimap6, trimap5, trimap4, trimap3, trimap2, trimap1, trimap0])
+	trimap6_comp = trimap6 #ComposedMap([trimap6, trimap5, trimap4, trimap3, trimap2, trimap1, trimap0])
 	pullback_trimap6 = Utils.PullbackDistribution(trimap6_comp, ref_distribution)
 	md"Now we create $\overline{S}_6 = \overline{S}_5\circ S_6$"
 end
 
 # ╔═╡ 21091000-6167-4488-a6c1-866435daa91e
 begin
-	pullback_logpdf6 = nothing
-	if !use_serialized
-		pullback_logpdf6_fname = Utils.find_most_recent_files(["pullback_logpdf6"], readdir(img_prefix), "jld2")
-		@load joinpath(img_prefix,pullback_logpdf6_fname[]) pullback_logpdf6
-	else
-		pullback_logpdf6 = zeros(size(fine_grid_pullback_mesh_mat,2))
-		Distributions.logpdf!(pullback_logpdf6, pullback_trimap6, fine_grid_pullback_mesh_mat)
-		pullback_logpdf6 = reshape(pullback_logpdf6, ntuple(_->length(fine_grid_pullback), dim))
-		pullback_logpdf6_fname = joinpath(img_prefix,"pullback_logpdf6_$(now()).jld2")
-		@save pullback_logpdf6_fname pullback_logpdf6
-	end
+	pullback_logpdf6 = zeros(size(fine_grid_pullback_mesh_mat,2))
+	Distributions.logpdf!(pullback_logpdf6, pullback_trimap6, fine_grid_pullback_mesh_mat)
+	pullback_logpdf6 = reshape(pullback_logpdf6, ntuple(_->length(fine_grid_pullback), dim))
 	marginals_1d_pullback6, marginals_2d_pullback6 = Utils.get_all_marginal_densities(exp.(pullback_logpdf6))
 end
-
-# ╔═╡ 4451a7a7-1335-42ee-a50c-5fea7c3e6fd3
-marginals_1d_pullback6
 
 # ╔═╡ e1840887-3764-465a-90cb-f3cc81f18808
 Utils.CreateMarginalDensityPlot(dim, fine_grid_pullback, marginals_1d_pullback6, marginals_2d_pullback6, "pullback_evals6", img_prefix, title=L"\overline{S}^\sharp_6\eta", hidedecorations=true)
 
 # ╔═╡ a138715c-1821-4864-b350-7cd1465a47ae
-begin
-	marginals_1d_evals_6, marginals_2d_evals_6 = Utils.get_all_marginal_densities(exp.(-temper_beta6*fine_grid_obs[3]/(2*obs_noise_var)))
-	Utils.CreateMarginalDensityPlot(dim, fine_grid, marginals_1d_evals_6, marginals_2d_evals_6, "target_evals6", img_prefix, title=L"\pi_6", hidedecorations=true)
-end
+target_plot(fidelity6, temper_beta6, 6)
 
 # ╔═╡ c0d863ba-68db-443a-8970-556cc7b6374a
 begin
 	kl_6_to_end = calculate_reverse_KL(pullback_trimap6, reference_quad_points[end], reference_quad_weights[end], reference_quad_evals[end], 1., obs_noise_var)
-	L"$D_{KL}(\overline{S}_6^\sharp\eta\|\pi_6) = %$kl_6_to_end"
+	L"$D_{KL}(\overline{S}_6^\sharp\eta\|\pi_M) = %$kl_6_to_end"
 end
 
-# ╔═╡ fc5d3f52-d1f5-4f46-a22f-9da8ea3a2df7
-N_eval0+N_eval1+N_eval2+N_eval3+N_eval4+N_eval5+length(final_wts6_ref)
+# ╔═╡ 280e278d-5ff2-4bd7-abc8-a501cb298667
+pullback_samples(trimap6_comp, fidelity6, 6)
+
+# ╔═╡ 8f461eaf-4ecf-4941-a18b-40591aa002a4
+# begin
+# 	S_6_pr, S_M_6, S_6_tri6, S_M_tri6, loss_str6 = print_distances(trimap6_comp, temper_beta6, fidelity6, 6, maxiter=10_000)
+# 	loss_str6
+# end
 
 # ╔═╡ 753f9309-4176-4f0f-b17c-c74189183bb5
-N_samp_pullback = 5000; samp_pullback = Inverse(trimap6, zeros(0,N_samp_pullback), rand(Xoshiro(84028), dim, N_samp_pullback))
+# begin
+# 	N_pullback6 = 5000
+# 	pullback_samps6 = Inverse(trimap6_comp, zeros(0, N_pullback6), rand(Xoshiro(280248), dim, N_pullback6))
+# 	pullback_quad6 = Inverse(trimap6_comp, zeros(0, length(reference_quad_weights[fidelity6])), reference_quad_points[fidelity6])
+# 	pullback_quads[6] = pullback_quad6
+# end
 
-# ╔═╡ 2397e166-2875-47c3-9d33-ebb5c86c376f
-scatter(samp_pullback[3:4,:], color=(:red,0.2))
+# ╔═╡ 7b6965de-2621-4cec-bea5-5a6f3afd2e18
+# Utils.scattermat(pullback_samps6, lims=(0.,1.), opacity=0.1, markersize=5)
+
+# ╔═╡ e7cb5f4d-7a35-4910-8a17-5fa868e63ce6
+begin
+	N_eval7 = 50
+	fidelity7 = 3
+	Random.seed!(rng, 656572) #TODO: Remove, just needed for now
+	pts7_ref = Utils.qmc_points(rng, dim, N_eval7)
+	pts7_targ = Inverse(trimap6_comp, zeros(0,N_eval7), pts7_ref)
+	logpdf_pts7 = zeros(N_eval7)
+	logpdf!(logpdf_pts7, pullback_trimap6, pts7_targ)
+	pde_eval_dict7 = Utils.pde_eval_dict_T()
+	@progress for j in 1:N_eval7
+		pde_eval = observe(obs_interfaces[fidelity7], pts7_targ[:,j])
+		pde_eval_dict7[pts7_targ[:,j]] = (pde_eval, logpdf_pts7[j])
+	end
+	push!(biasing_dists[fidelity7], pullback_trimap6)
+	push!(eval_dicts[fidelity7], pde_eval_dict7)
+end
+
+# ╔═╡ e67982f5-4007-453d-a619-8ca125de303e
+begin
+	temper_beta7 = 1.0
+	pts7_final, wts7_final = Utils.multiple_importance_sampling(dim, temper_beta7, obs_noise_var, biasing_dists[fidelity7], eval_dicts[fidelity7])
+	@info "Total evaluations, step 7: $(length(wts7_final))"
+end
+
+# ╔═╡ 83d3aac7-1d1b-4936-9548-92b1fae16bd8
+create_quad_fig(pts7_final, wts7_final, 7)
+
+# ╔═╡ 4d2f3729-9d38-486a-8ce5-b7a301b1aa67
+begin
+	total_order_7 = 6
+	L2_7 = 1e-3
+	maxiters_7 = 2000
+	serialize_prefix_7 = joinpath(img_prefix, "serial/7/")
+	trimap7,_ = Utils.TrainTransport_UniformRef(total_order_7, pts7_final, wts7_final, maxiters=maxiters_7, solver=optimizer, L2_penalty=Returns(L2_7), serialize_prefix=serialize_prefix_7)
+end
+
+# ╔═╡ 0119441a-c37c-490a-a565-dcbf940c4ce3
+Int(numCoeffs(trimap7)), length(wts7_final)
+
+# ╔═╡ 5b1a9a1f-2bc2-4262-8b16-946b08023938
+begin
+	trimap7_comp = trimap7 #ComposedMap([trimap6, trimap5, trimap4, trimap3, trimap2, trimap1, trimap0])
+	pullback_trimap7 = Utils.PullbackDistribution(trimap7_comp, ref_distribution)
+	md"Now we create $\overline{S}_7$"
+end
+
+# ╔═╡ 18330db4-ea04-42ff-85ac-2dc8d397c90c
+begin
+	pullback_logpdf7 = zeros(size(fine_grid_pullback_mesh_mat,2))
+	Distributions.logpdf!(pullback_logpdf7, pullback_trimap7, fine_grid_pullback_mesh_mat)
+	pullback_logpdf7 = reshape(pullback_logpdf7, ntuple(_->length(fine_grid_pullback), dim))
+	marginals_1d_pullback7, marginals_2d_pullback7 = Utils.get_all_marginal_densities(exp.(pullback_logpdf7))
+end
+
+# ╔═╡ 7d07dca1-617f-4f12-bf2f-88dd9d021d19
+Utils.CreateMarginalDensityPlot(dim, fine_grid_pullback, marginals_1d_pullback7, marginals_2d_pullback7, "pullback_evals7", img_prefix, title=L"\overline{S}^\sharp_7\eta", hidedecorations=true, plot_type=:heatmap)
+
+# ╔═╡ 3c3072b5-9a9a-4095-b990-c55f111c635e
+target_plot(fidelity7, temper_beta7, 7, plot_type=:contourf)
+
+# ╔═╡ 02696131-2bee-42e0-929d-fbbb7ea825e5
+pullback_samples(trimap7_comp, fidelity7, 7)
+
+# ╔═╡ ab5db279-636d-441c-ac74-f0eb38d087b3
+_,MAP_idx = findmax(pullback_logpdf7)
+
+# ╔═╡ 99ed27dc-1d21-4d0c-9399-452610ea6fc6
+begin
+	MAP_dict = Dict(name[[1,end]]=>fine_grid_pullback[MAP_idx[j]] for (j,name) in enumerate(params))
+end
+
+# ╔═╡ 09e4d3e9-0c71-4a79-862b-e7bffc67aa69
+md"""The actual initial condition source locations are
+
+``(x_1,y_1) = (0.45, 0.80),\quad(x_2,y_2) = (0.20,0.55)``
+"""
+
+# ╔═╡ 9a4f238a-8a5a-4adf-a44f-9fe8884f4d6d
+begin
+	kl_7_to_end = calculate_reverse_KL(pullback_trimap7, reference_quad_points[end], reference_quad_weights[end], reference_quad_evals[end], 1., obs_noise_var)
+	L"$D_{KL}(\overline{S}_7^\sharp\eta\|\pi_M) = %$kl_7_to_end"
+end
+
+# ╔═╡ a5d1bfed-8781-4aa4-9628-2881b2d99cb0
+# begin
+# 	N_pullback7 = 5000
+# 	pullback_samps7 = Inverse(trimap7_comp, zeros(0, N_pullback7), rand(Xoshiro(280248), dim, N_pullback7))
+# 	pullback_quad7 = Inverse(trimap7_comp, zeros(0, length(reference_quad_weights[fidelity7])), reference_quad_points[fidelity7])
+# 	pullback_quads[7] = pullback_quad7
+# end
+
+# ╔═╡ b6d1242d-e468-4eaf-b3b2-305e16b85587
+# Utils.scattermat(pullback_samps7, lims=(0.,1.), opacity=0.1, markersize=5)
 
 # ╔═╡ dae7a0f7-4edd-424e-9368-9dddefb8aa93
-mean(samp_pullback, dims=2)[:]
+# mean(pullback_samps7, dims=2)[:]
+
+# ╔═╡ fc5d3f52-d1f5-4f46-a22f-9da8ea3a2df7
+N_eval_total = N_eval0+N_eval1+N_eval2+N_eval3+N_eval4+N_eval5+N_eval6+N_eval7
 
 # ╔═╡ e01ef9f5-9129-47b1-a0bb-04343c8804fe
 begin
-	likelihood_wts = exp.(-reference_quad_evals[3]/(2obs_noise_var))
+	likelihood_wts = exp.(-reference_quad_evals[end]/(2obs_noise_var))
 	posterior_wts = likelihood_wts .* reference_quad_weights[3]
 	posterior_wts ./= sum(posterior_wts)
-	posterior_pts = reference_quad_points[3]
+	posterior_pts = reference_quad_points[3][[3,4,1,2],:]
+	ref_mean = posterior_pts*posterior_wts
+	ref_cov = sum(1:length(posterior_wts)) do i
+		posterior_wts[i]*(posterior_pts[:,i] - ref_mean)*((posterior_pts[:,i]-ref_mean)')
+	end/(1-sum(x->x^2,posterior_wts))
+	@info "" ref_mean ref_cov
 end
 
-# ╔═╡ 3e744250-468f-4b07-8683-75183426c926
-posterior_pts*posterior_wts
+# ╔═╡ bb780121-62bf-4c10-a3f2-1429fc798973
+heatmap(ref_cov, axis=(;aspect=1))
 
 # ╔═╡ 0d4066b1-2268-4fb6-9885-7cf7c124c2a4
 function simple_marginalize(pts, wts)
@@ -844,19 +1013,229 @@ function simple_marginalize(pts, wts)
 end
 
 # ╔═╡ f7ee6b75-6950-4d0a-a934-f2e0555bfaa1
-posterior1_pts, posterior1_wts = simple_marginalize(posterior_pts[1:2,:], posterior_wts)
+# posterior1_pts, posterior1_wts = simple_marginalize(posterior_pts[1:2,:], posterior_wts)
 
-# ╔═╡ 03b10b8e-8c0a-4265-bef3-855dbc7815fc
-contourf(posterior1_pts[1,:], posterior1_pts[2,:], posterior1_wts)
+# ╔═╡ ad13269e-0195-48e4-bcb1-ca9b4ad66a7d
+# scatter(posterior1_pts, markersize=15posterior1_wts/maximum(posterior1_wts), axis=(;aspect=1., limits=(0.,1.,0.,1.)), figure=(;size=(500,500)))
 
 # ╔═╡ 29de8828-33d5-4b15-a37c-de1830cdd12e
-scatter(posterior1_pts, color=(:blue, 0.4), markersize=15sqrt.(posterior1_wts/maximum(posterior1_wts)))
+# scatter(posterior1_pts, color=(:blue, 0.3), markersize=12sqrt.(posterior1_wts/maximum(posterior1_wts)), axis=(;aspect=1., limits=(0.,1.,0.,1.)), figure=(;size=(500,500)))
 
 # ╔═╡ 9f6cfedb-61db-4e5c-9dee-61e2df901ce0
-posterior_pts*posterior_wts
+p_mean = (posterior_pts*posterior_wts); p_var = ((posterior_pts .- p_mean).^2 * posterior_wts); p_mean, p_var
 
 # ╔═╡ 2f1891b7-b583-44b1-9371-bb0331f11b9b
-pts6_final*wts6_final
+IS_p7_mean = pts7_final*wts7_final; IS_p7_var = (pts7_final .- IS_p7_mean).^2 * wts7_final; IS_p7_mean, IS_p7_var
+
+# ╔═╡ b615ec08-0f17-4971-9326-e0972df7139f
+# TM_p7_mean = mean(pullback_samps7, dims=2)[:]; TM_p7_var = var(pullback_samps7, dims=2)[:]; TM_p7_mean, TM_p7_var
+
+# ╔═╡ a3020a36-3746-4299-9b47-1dfc9e33890d
+# (;IS_mean_err=norm(IS_p7_mean - p_mean)/norm(p_mean), IS_var_err=norm(IS_p7_var - p_var)/norm(p_var), TM_mean_err=norm(TM_p7_mean - p_mean)/norm(p_mean), TM_var_err=norm(TM_p7_var - p_var)/norm(p_var))
+
+# ╔═╡ bcd3ce1b-fb0a-411c-9874-00c7a38b5c50
+begin
+	pts_final = [pts0_final, pts1_final, pts2_final, pts3_final, pts4_final, pts5_final, pts6_final, pts7_final]
+	wts_final = [wts0_final, wts1_final, wts2_final, wts3_final, wts4_final, wts5_final, wts6_final, wts7_final]
+	moments_errors = [Utils.get_moments_error(quad..., ref_mean, ref_cov) for quad in zip(pts_final, wts_final)]
+	IS_mean_errs, IS_cov_errs = [[error[j] for error in moments_errors] for j in 3:4]
+end
+
+# ╔═╡ d821b37b-d4bd-43db-a1dc-35c1d9f64606
+# begin
+# 	length_scale = 5e-2
+# 	rel_sqe_mmd, rel_mat_mmd = Utils.relative_MMDs(length_scale, pullback_quads, reference_quad_weights[end], posterior_pts, posterior_wts, reference_quad_points[end], reference_quad_weights[end])[5:6]
+# end
+
+# ╔═╡ 1c32b2bc-51e1-4fd2-879f-e68580c0e9d9
+# begin
+# 	length_scale = 1e-1
+# 	sqe_kernel = SquaredExponentialKernel(;length_scale)
+# 	mat_kernel = MaternKernel(;length_scale)
+# 	sqe_mmd, mat_mmd = [(pts,wts)->mmd(k, pts, wts, posterior_pts, posterior_wts) for k in [sqe_kernel, mat_kernel]]
+# 	sqe_prior, mat_prior = [k_mmd(reference_quad_points[1], reference_quad_weights[1]) for k_mmd in [sqe_mmd, mat_mmd]]
+# 	@progress sqe_mmds = [sqe_mmd(pullback_quads[j-1], reference_quad_weights[1]) for j in 1:length(pullback_quads)]
+# 	@progress mat_mmds = [mat_mmd(pullback_quads[j-1], reference_quad_weights[1]) for j in 1:length(pullback_quads)]
+# end
+
+# ╔═╡ 09387c8b-89c4-4106-9f52-221961171fb4
+begin
+	length_scale = 1e-1
+	rel_sqe_mmd, rel_mat_mmd = Utils.relative_MMDs(length_scale, pullback_quads, reference_quad_weights[end], posterior_pts, posterior_wts, reference_quad_points[end], reference_quad_weights[end])[5:6]
+end
+
+# ╔═╡ 51e7e9e7-1654-4f68-b197-60d4b23bdc05
+# rel_sqe_mmd, rel_mat_mmd = sqe_mmds / sqe_prior, mat_mmds / mat_prior
+
+# ╔═╡ 6321c45b-3ebb-4e2f-9662-f3facf4db438
+# begin
+# 	N_steps, N_metrics = length(pts_final), 4
+# 	cols = Makie.wong_colors()
+# 	mmd_table = (;
+# 		N_metrics=N_metrics,
+# 		metric_names = ["RMSE", "Forstner", "Squared Exponential MMD", "Matern-1.5 MMD"],
+# 		value=reduce(hcat, [IS_mean_errs,IS_cov_errs,rel_mat_mmd,rel_sqe_mmd]), 
+# 		group=reduce(hcat, fill(j,N_steps) for j in 1:N_metrics),
+# 		category=reduce(hcat, 0:N_steps-1 for _ in 1:N_metrics)
+# 	)
+# 	fig_mmd = Figure(size=(800,600))
+# 	ax_mmd = Axis(fig_mmd[1,1], xlabel="Step", ylabel="Relative error", title=L"Error relative to prior, $\frac{d(\hat{\pi}_j,\pi_M)}{d(\pi_\theta,\pi_M)}$")
+# 	barplot!(mmd_table.category[:], mmd_table.value[:], dodge=mmd_table.group[:], color=cols[mmd_table.group[:]])
+# 	fig_mmd_labels = [L"\mathbb{E}[X]", L"\mathbb{C}\mathrm{ov}[X]", L"MMD, $M_{1.5}$ kernel", L"MMD, $G$ kernel"]
+# 	fig_mmd_elements = [PolyElement(polycolor = cols[i]) for i in 1:length(fig_mmd_labels)]
+# 	legend_mmd = Legend(fig_mmd[1,1], fig_mmd_elements, fig_mmd_labels, L"Error metric$ $",
+#         tellheight = false,
+#         tellwidth = false,
+#         margin = (10, 10, 10, 10),
+#         halign = :right, valign = :top, orientation = :vertical)
+# 	legend_mmd.nbanks=2
+# 	fig_mmd
+# end
+
+# ╔═╡ ccf308f4-387e-4009-8a31-98cbb7875d80
+begin
+	error_table, fig_errors = Utils.make_table_figure(saveFigure, IS_mean_errs, IS_cov_errs, rel_mat_mmd, rel_sqe_mmd, halign=:right)
+	fig_errors
+end
+
+# ╔═╡ e4b47b8c-8e64-4753-8740-5308616c53de
+Utils.print_markdown_table(error_table)
+
+# ╔═╡ 1eedd38e-34cb-4abb-99ed-402acd6388b6
+Utils.print_latex_table(error_table)
+
+# ╔═╡ 3778e110-e29f-44de-ae88-42ab053ae49e
+begin
+	macro iteration_value(j, prefix, suffix)
+		quote
+			eval(Symbol($prefix * string($j) * $suffix))
+		end
+	end
+	function hyperparam_vector(j, prefixes=["fidelity", "temper_beta", "N_eval", "L2_", "total_order_", "maxiters_"])
+		[@eval(@iteration_value($j,$prefix,"")) for prefix in prefixes]
+	end
+end
+
+# ╔═╡ bf2cd189-874c-45d5-a645-3e5da0a22e73
+begin
+	hyperparam_table = (;
+		column_names=[raw"$\ell_j$", raw"$\beta_j$", raw"$n_j$", "TM Order", raw"$\lambda_j$", "Opt. steps"],
+		values=reduce(vcat, hyperparam_vector(k)' for k in 0:7)
+	)
+	Utils.print_latex_table(hyperparam_table)
+end
+
+# ╔═╡ f8289393-2c1e-48dc-bacb-908754e8c58b
+# KDE approximation from samples
+function KDE_from_samples(samples::AbstractMatrix, weights::AbstractVector, bandwidth::Real)
+    d,n = size(samples)
+    inv_sigma_sq = -1/(2(bandwidth^2))
+    function eval_KDE(x::AbstractMatrix)
+        d_x, n_x = size(x)
+        @assert d_x == d "Dimension mismatch: expected $d, got $d_x"
+        out = zeros(n_x)
+		@inbounds begin
+	        Threads.@threads for i in 1:n_x
+	            x_i = @view x[:,i]
+	            out[i] = sum(1:n) do j
+	                norm_sq = 0.
+	                for k in 1:d
+	                    norm_sq += (x_i[k] - samples[k,j])^2
+	                end
+	                exp(norm_sq * inv_sigma_sq)*weights[j]
+	            end / (bandwidth * sqrt(2 * pi))^d
+	        end
+		end
+        out
+    end
+    eval_KDE
+end
+
+# ╔═╡ 594a07d2-1567-40a3-be99-0c69de1adc3f
+function KDE_marginals(samples, weights, bandwidth, grid_pts1d = nothing; layout_handle = nothing, N_levels=10, fig_size=(550,500), title=nothing, plot_kwargs...)
+	d, N = size(samples)
+    if isnothing(grid_pts1d)
+        grid_pts1d = range(0., 1., length=100)
+    end
+    grid_pts2d = reduce(hcat, [g1, g2] for g1 in grid_pts1d, g2 in grid_pts1d)
+	@assert N == length(weights) "samples and weights must match dimensions. Expected $N, got $(length(weights))"
+	ticks=([0.,0.5,1.],["0","0.5","1"])
+	min_val_1d, max_val_1d = Inf, -Inf
+	min_val_2d, max_val_2d = Inf, -Inf
+    kde_vals_1d = Matrix{Float64}(undef, d, length(grid_pts1d))
+    kde_vals_2d = []
+    # Calculate all the KDEs before doing a plotting loop
+    for row in 1:d
+        for col in 1:row-1
+            kde_row_col = KDE_from_samples(samples[[col,row],:], weights, bandwidth)
+            push!(kde_vals_2d,kde_row_col(grid_pts2d))
+            min_val_2d = min(min_val_2d, minimum(kde_vals_2d[end]))
+            max_val_2d = max(max_val_2d, maximum(kde_vals_2d[end]))
+        end
+        kde_row = KDE_from_samples(samples[row:row,:], weights, bandwidth)
+        kde_vals_1d[row,:] = kde_row(grid_pts1d')
+        min_val_1d = min(min_val_1d, minimum(@view(kde_vals_1d[row,:])))
+        max_val_1d = max(max_val_1d, maximum(@view(kde_vals_1d[row,:])))
+    end
+    # Plot the KDEs
+	fig = nothing
+	if isnothing(layout_handle)
+		fig = Figure(size=fig_size)
+		layout_handle = fig[1,1] = GridLayout()
+	end
+	gl = layout_handle # alias
+    levels = range(min_val_2d, max_val_2d, length=N_levels)
+    row_col_idx = 1
+	for row in 1:d
+		for col in 1:row-1
+			xlabel = row == d ? L"\theta_%$col" : ""
+			ylabel = col == 1 ? L"\theta_%$row" : ""
+            ax_row_col = Axis(gl[row,col],
+				xticks=ticks, yticks=ticks;
+				xlabel, ylabel, limits=(0.,1.,0.,1.)
+			)
+			row != d && hidexdecorations!(ax_row_col)
+			col != 1 && hideydecorations!(ax_row_col)
+            density_row_col = kde_vals_2d[row_col_idx]
+            contourf!(ax_row_col, grid_pts2d[1,:], grid_pts2d[2,:], density_row_col; levels)
+            row_col_idx += 1
+		end
+        # Create 1d KDE density at fig[row,row]
+		xlabel = row == d ? L"\theta_%$4" : ""
+        ax_row = Axis(gl[row,row], xticks=ticks, limits=(0.,1.,0.,1.05max_val_1d); xlabel)
+		hideydecorations!(ax_row, ticks=(row!=1), ticklabels=(row!=1))
+		hidexdecorations!(ax_row, ticks=(row!=d), ticklabels=(row!=d), label=(row!=d))
+        density_row = kde_vals_1d[row,:]
+        lines!(ax_row, grid_pts1d, density_row, color=:blue, linewidth=2)
+	end
+	Colorbar(gl[:,end+1], colorrange=(min_val_2d,max_val_2d))
+    if !isnothing(title)
+        Label(gl[0, :], title, fontsize=20)
+    end
+    colgap!(gl, 13)
+    rowgap!(gl, 13)
+    fig
+end
+
+# ╔═╡ 13a0969b-73d7-4e4b-a924-08341f68d5ac
+begin
+	fig = Figure(size=(1000,1000))
+	for ell in 1:length(obs_interfaces)
+		pts_ell, wts_ell, evals_ell = reference_quad_points[ell], reference_quad_weights[ell], reference_quad_evals[ell]
+		pts_ell = pts_ell[[3,4,1,2],:] # Reorder
+		rewts_ell = wts_ell .* exp.(-evals_ell/(2obs_noise_var))
+		rewts_ell ./= sum(rewts_ell)
+		_, cov_ell = Utils.weighted_moments(pts_ell, rewts_ell)
+		bandwidth_ell = mean(sqrt.(diag(cov_ell)))*(length(rewts_ell)^(-1/6))
+		gl_rows = (1:2) .+ 2(ell>2)
+		gl_cols = ell == 1 ? (1:2) : ell == 2 ? (3:4) : (2:3)
+		gl = fig[gl_rows, gl_cols] = GridLayout()
+		ell_level = ell - 1
+		KDE_marginals(pts_ell, rewts_ell, bandwidth_ell; layout_handle=gl, title=L"\pi^{\mathbf{y}^*}_%$ell_level")
+	end
+	saveFigure("density_KDE", fig)
+	fig
+end
 
 # ╔═╡ Cell order:
 # ╠═25ce2fb0-6648-11ef-3117-4f9b1e0c843d
@@ -864,104 +1243,143 @@ pts6_final*wts6_final
 # ╠═d1458acf-bbe5-4ec4-a352-94f31faf2c0e
 # ╠═db34c892-49c5-41e8-a8c2-f410a7c24409
 # ╠═baf4a341-c305-4408-adf0-7c16d581b857
-# ╟─f3367696-08b2-4f42-b08f-7927e66cf69b
+# ╠═f3367696-08b2-4f42-b08f-7927e66cf69b
+# ╠═5df5085e-c8ed-4df6-8836-26c10cb0b74b
 # ╟─11a5299d-dad8-4007-9374-ed9bc2352276
 # ╟─898059fd-fa4f-40c6-a2eb-8401608c6eda
-# ╟─06db06c0-ff82-4f67-8621-f40ecada6717
-# ╟─379888b9-ea65-4b36-ae75-811a622bc573
-# ╟─0f6555dd-20e5-4d1c-ade0-e152a48a3c32
-# ╠═b5dea664-712e-4510-bdef-99bcad4514e9
 # ╠═2644a831-d7a3-4623-a1f0-3ea20b255b8a
-# ╠═7b0fc6f2-8590-4467-b584-3dc0bbfbab93
-# ╠═37396090-5b78-49d6-b24a-64c4ca243d87
+# ╟─7b0fc6f2-8590-4467-b584-3dc0bbfbab93
+# ╠═06db06c0-ff82-4f67-8621-f40ecada6717
+# ╟─379888b9-ea65-4b36-ae75-811a622bc573
+# ╟─ce2c4fa9-76fb-4820-b867-35ac98c20b4c
 # ╠═ac267cda-a9f8-4a1b-8526-0115a18d534c
-# ╠═9ff1fa63-1a92-4ddd-bffd-e69e791d57b8
-# ╠═40cddafe-7969-408d-9e01-31439e14eea1
+# ╠═c9e6ad4e-5eca-4a86-9bbe-da93a7cf377b
 # ╟─8910481c-c767-426b-a2ae-723be0b1bb97
 # ╠═52124005-c74a-47f9-9f52-c55ca8f52da5
 # ╠═67f01c1c-0d21-43fa-a496-ce2f28a4961a
 # ╠═e163ffb1-8aa2-4c2f-95f3-5feb9bed793e
 # ╟─07390648-cfa1-4605-8c83-afdf44eb77f0
-# ╟─ab90d04f-2129-484e-9579-1d9a670862ed
+# ╠═ab90d04f-2129-484e-9579-1d9a670862ed
 # ╟─94d86e1b-2cb5-4e08-9ec6-26ea77ded62c
-# ╠═a83dfaa0-3f6c-4129-9d93-f201d7ac947f
+# ╠═bd176b0f-2ad0-48db-b64e-7297492de0dc
+# ╟─a83dfaa0-3f6c-4129-9d93-f201d7ac947f
+# ╟─c273ad21-8d9d-4363-bb81-f8317132dc82
 # ╠═72c5fbc9-3305-48d3-b534-f99a4fa8e05b
-# ╠═68e79617-748c-46d6-81b9-a52a7f38bc1f
-# ╠═161fef35-4b34-42e9-a87d-3ff663f5065e
+# ╠═d3f8b91d-2cf0-4a5e-b28b-aefd456e4eca
 # ╟─9a9b30e7-e671-4c7d-b49e-f03b45207393
 # ╠═ca85129d-b642-4615-ab48-63c183733fa2
 # ╠═70d965db-90a7-48a2-a4a9-312e8255eb18
 # ╠═1e14bdd4-bb10-42c4-8c5c-101edbe001fe
 # ╟─3d8dc5fe-1829-46db-9217-18ca44bbd186
-# ╠═513cfda0-4736-4428-96ab-6bb326e6beee
-# ╠═4451a7a7-1335-42ee-a50c-5fea7c3e6fd3
+# ╟─513cfda0-4736-4428-96ab-6bb326e6beee
 # ╟─26beb364-5048-4780-831c-bb058ab5cdd1
+# ╟─58726836-ab3e-4ee6-8a74-faf23d0cfcf6
+# ╟─54254796-c289-4e89-9f3e-0b3bc82c425d
+# ╟─da4dc58d-3e6e-4b2c-a889-a446d4327cf8
 # ╠═5bb4379d-7167-4953-b837-43e5464d02a8
-# ╠═99e4934c-8869-4936-a743-7f0b77eab75e
-# ╠═6306dc44-ebe1-47e1-b502-769234e42806
+# ╠═5d0f90ba-268e-4691-9146-2ba87313341c
 # ╟─c5a9edb8-0e3a-4e0c-951a-20cecb6e52a4
 # ╠═06dea2c7-f47a-4205-8956-9bdbaf45b2ca
 # ╠═4c29437a-ce14-4c4f-8aa2-63b1010d24ed
+# ╠═64cd9031-cf69-423e-b16e-6af8fbfbeb70
 # ╠═fc8df1a3-0383-4979-89b8-8dd79c5272be
 # ╟─15bdf595-4d90-4f9a-8646-33c48c969138
 # ╟─74d6d989-e07a-4bdb-bf40-7f8e47b634fe
 # ╟─6f89efd6-eb60-4c55-a680-c62917ba4a90
+# ╟─2db5c949-d693-4893-8eef-d943472423b4
+# ╟─08968bd6-8226-4d8e-bbb9-3fbac446175e
+# ╟─f5df0f99-9bfe-4ad5-b03c-b8ac220a6ed6
 # ╠═554f6b74-c564-4020-92bc-fdf5b96d9d9f
-# ╠═99a6cf56-61b9-4706-8a4b-4c071724ab1d
-# ╠═d3c3d6ba-daa9-4b37-ae63-977bc0d79206
-# ╠═28ac1661-1267-4447-a658-7ffec730c7da
+# ╠═ba6bd178-cdee-4ead-a8c2-b38b88edbd0e
 # ╟─372d3efe-41e5-4799-96aa-0c8b92f624e1
 # ╠═9d970a78-3593-4c27-af6d-3fcc7a91ca63
 # ╠═367e0455-666c-4e1d-b7b9-1bff5bd594df
 # ╠═5ba922c8-2d98-42be-8b8d-0078451859df
 # ╟─e13c3ed4-03cf-49a7-8b46-5485b05ef82d
 # ╟─d8881047-8adf-4dc8-9f45-65668711a08c
+# ╟─58849336-1ec1-4085-9cf7-fdcd3b9563ed
 # ╟─91e6271f-23a1-4885-bc9e-8e3b1285e869
+# ╟─7f371bbc-e924-415d-a290-194d04af1d7d
+# ╟─0c161ddb-2a1e-4ab8-b2f8-c33c959f6e44
 # ╠═b2b5050b-6414-48cf-9cd2-4ee3971a17d8
-# ╠═9bb443ef-7912-434d-8480-db0da7b24eaa
-# ╠═4967b49b-bfb4-4027-9399-4eeaf0e3ca8d
-# ╠═192acfca-c9ad-4f9e-8f0c-9ddba31bf7ad
+# ╠═a4710459-8cae-442c-8023-1ecc38ee077d
 # ╟─5cb2cd8e-68b9-455f-a260-870c4b9febb6
 # ╠═3d62c797-da94-4c89-aac0-c8833e27825a
 # ╠═2e2cda05-7323-4e90-9cb0-7f742006e459
 # ╠═124792a4-d6f1-4ddb-98d1-c970affdb126
 # ╟─4c690818-98eb-4253-a0f1-69065c7962e6
 # ╟─eab00444-53e7-4aca-8292-3594a63666db
+# ╟─0db43618-5483-48ba-bea1-33e84448667e
+# ╟─f1f4e966-3d77-47bf-8472-85c50e7283d4
+# ╟─21bb9d9a-6269-497f-a1be-0948e6ded6c4
 # ╟─1a3663e9-686a-4b94-8d9b-f2cb9dab41ad
-# ╠═23e6a4e0-bdfe-4b45-bf2f-d20e116e05f9
 # ╠═2a60aa0c-4aec-4f54-a5d5-cdc81d338dcb
-# ╠═5af8ea11-ebc2-488b-8e20-34203204ae62
-# ╠═4102eb73-e37a-4c40-b042-4e68bb49243f
-# ╠═76c3bfa2-3825-4804-a9c9-c79a157a6c3b
-# ╠═e05eb9d8-5c9e-4da1-a7a5-7fd6f5daad97
+# ╠═8e46a10f-e193-4d84-87b8-5037bced98e6
 # ╟─c0accf21-63bb-4e78-8998-8aca6ad87eca
 # ╠═bf9b8786-2ef2-4b7e-97b2-27922a5c2578
+# ╠═7a11d5bb-ec5d-4a43-9ac2-38859f3b71fd
 # ╠═f1a09fd3-1005-4108-8458-9c3085f99a57
 # ╠═a8eccd02-4573-4a57-aff4-172d29018c27
 # ╟─abad2a4d-5603-449b-8d15-0f8c60438c4d
 # ╟─cbf82fe9-e1d5-4aea-9136-73756395c336
 # ╟─b2458b5c-0e5c-41a2-a7e9-8547ca2b5d36
+# ╟─ee62006e-3b5e-4fa6-90ad-842dcfc90717
+# ╟─b613f064-800f-4d7c-acd4-2341e7337c34
+# ╟─48da0f52-6cae-4236-a81c-19f66158f0c9
 # ╠═025c6e16-1879-4457-a0de-e0cf5b969bc8
-# ╠═c025f020-a302-4910-b438-5393cd36e7c5
-# ╠═cc07741f-2b96-448f-bf7a-687596d80c00
-# ╠═45a00474-91ab-424c-8099-472c39f82fd8
+# ╠═735133f0-61a6-45ab-9e72-66f9ee97c442
 # ╟─f0218058-d1a4-4b70-b1dd-0aa0375bf47c
-# ╠═1c29244f-b0dc-4278-98c3-08ab03b02130
+# ╟─1c29244f-b0dc-4278-98c3-08ab03b02130
 # ╠═7b21a62a-b0c9-4fd5-9fab-4a4b20dd2c30
 # ╠═61e98f1b-0068-46d4-a804-253eb6625009
 # ╠═21091000-6167-4488-a6c1-866435daa91e
 # ╠═e1840887-3764-465a-90cb-f3cc81f18808
-# ╠═a138715c-1821-4864-b350-7cd1465a47ae
-# ╠═c0d863ba-68db-443a-8970-556cc7b6374a
-# ╠═fc5d3f52-d1f5-4f46-a22f-9da8ea3a2df7
-# ╠═753f9309-4176-4f0f-b17c-c74189183bb5
-# ╠═2397e166-2875-47c3-9d33-ebb5c86c376f
+# ╟─a138715c-1821-4864-b350-7cd1465a47ae
+# ╟─c0d863ba-68db-443a-8970-556cc7b6374a
+# ╟─280e278d-5ff2-4bd7-abc8-a501cb298667
+# ╟─8f461eaf-4ecf-4941-a18b-40591aa002a4
+# ╟─753f9309-4176-4f0f-b17c-c74189183bb5
+# ╟─7b6965de-2621-4cec-bea5-5a6f3afd2e18
+# ╠═e7cb5f4d-7a35-4910-8a17-5fa868e63ce6
+# ╠═e67982f5-4007-453d-a619-8ca125de303e
+# ╠═83d3aac7-1d1b-4936-9548-92b1fae16bd8
+# ╠═4d2f3729-9d38-486a-8ce5-b7a301b1aa67
+# ╠═0119441a-c37c-490a-a565-dcbf940c4ce3
+# ╠═5b1a9a1f-2bc2-4262-8b16-946b08023938
+# ╠═18330db4-ea04-42ff-85ac-2dc8d397c90c
+# ╠═7d07dca1-617f-4f12-bf2f-88dd9d021d19
+# ╟─3c3072b5-9a9a-4095-b990-c55f111c635e
+# ╟─02696131-2bee-42e0-929d-fbbb7ea825e5
+# ╠═ab5db279-636d-441c-ac74-f0eb38d087b3
+# ╠═99ed27dc-1d21-4d0c-9399-452610ea6fc6
+# ╟─09e4d3e9-0c71-4a79-862b-e7bffc67aa69
+# ╟─9a4f238a-8a5a-4adf-a44f-9fe8884f4d6d
+# ╟─a5d1bfed-8781-4aa4-9628-2881b2d99cb0
+# ╟─b6d1242d-e468-4eaf-b3b2-305e16b85587
 # ╠═dae7a0f7-4edd-424e-9368-9dddefb8aa93
+# ╠═fc5d3f52-d1f5-4f46-a22f-9da8ea3a2df7
 # ╠═e01ef9f5-9129-47b1-a0bb-04343c8804fe
-# ╠═3e744250-468f-4b07-8683-75183426c926
-# ╠═0d4066b1-2268-4fb6-9885-7cf7c124c2a4
-# ╠═f7ee6b75-6950-4d0a-a934-f2e0555bfaa1
-# ╠═03b10b8e-8c0a-4265-bef3-855dbc7815fc
-# ╠═29de8828-33d5-4b15-a37c-de1830cdd12e
+# ╠═bb780121-62bf-4c10-a3f2-1429fc798973
+# ╟─0d4066b1-2268-4fb6-9885-7cf7c124c2a4
+# ╟─f7ee6b75-6950-4d0a-a934-f2e0555bfaa1
+# ╟─ad13269e-0195-48e4-bcb1-ca9b4ad66a7d
+# ╟─29de8828-33d5-4b15-a37c-de1830cdd12e
 # ╠═9f6cfedb-61db-4e5c-9dee-61e2df901ce0
 # ╠═2f1891b7-b583-44b1-9371-bb0331f11b9b
+# ╟─b615ec08-0f17-4971-9326-e0972df7139f
+# ╟─a3020a36-3746-4299-9b47-1dfc9e33890d
+# ╠═bcd3ce1b-fb0a-411c-9874-00c7a38b5c50
+# ╟─34005596-a2bf-4a65-8b01-04d0108a7b38
+# ╠═d821b37b-d4bd-43db-a1dc-35c1d9f64606
+# ╠═1c32b2bc-51e1-4fd2-879f-e68580c0e9d9
+# ╠═09387c8b-89c4-4106-9f52-221961171fb4
+# ╟─51e7e9e7-1654-4f68-b197-60d4b23bdc05
+# ╟─6321c45b-3ebb-4e2f-9662-f3facf4db438
+# ╠═ccf308f4-387e-4009-8a31-98cbb7875d80
+# ╠═e4b47b8c-8e64-4753-8740-5308616c53de
+# ╠═1eedd38e-34cb-4abb-99ed-402acd6388b6
+# ╠═3778e110-e29f-44de-ae88-42ab053ae49e
+# ╠═bf2cd189-874c-45d5-a645-3e5da0a22e73
+# ╟─f8289393-2c1e-48dc-bacb-908754e8c58b
+# ╟─594a07d2-1567-40a3-be99-0c69de1adc3f
+# ╟─13a0969b-73d7-4e4b-a924-08341f68d5ac
