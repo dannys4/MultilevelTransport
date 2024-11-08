@@ -3,3 +3,4 @@
 *.mt
 *.jld2
 .vscode/**
+**/Manifest.toml
