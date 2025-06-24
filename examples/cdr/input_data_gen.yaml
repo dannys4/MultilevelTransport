@@ -88,7 +88,10 @@ ANONYMOUS:
     Objective functions:
       obj:
         type: sensors
-        sensor points file: /root/examples/cdr/grid_hi_res.dat
+        sensor points file: /root/examples/cdr/sensor_points.dat
+        # ^ add noise with std 0.03, rng = Xoshiro(284028)
+        # sensor points file: /root/examples/cdr/grid_hi_res.dat
+        # ^ For full solution
         save sensor data: true
         response: 'c'
         weight: 1.0

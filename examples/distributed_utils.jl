@@ -152,14 +152,15 @@ function apply_distributed_quadrature(quadrature_type::Symbol, N::Int, example::
 end
 
 seed = 2840285
-N_total = 50^2
-experiment = "diffusion_multi/"
-param_names = ["xpos", "ypos"]
+N_total = 4^7
+experiment = "cdr/"
+param_names = ["xpos2", "ypos2","xpos1", "ypos1"]
+int_method = :qmc
 
 rng = Xoshiro(seed)
 dim = length(param_names)
 for j in 0:2
     @info "Starting level $j..."
-    apply_distributed_quadrature(:quad, N_total, experiment, param_names, string(j); rng)
+    apply_distributed_quadrature(int_method, N_total, experiment, param_names, string(j); rng)
     @info "Finished level $(j)!"
 end

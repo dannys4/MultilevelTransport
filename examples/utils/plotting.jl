@@ -164,7 +164,7 @@ function make_table_figure(save_fig_handle, IS_mean_errs, IS_cov_errs, rel_mat_m
     @assert N_steps == length(rel_sqe_mmd) "Expected same number of steps for all metrics"
 
     keep_idxs = (1:N_METRICS)[METRICS .!= exclude]
-    column_names = ["RMSE", "Forstner", "Squared Exponential MMD", "Matern-1.5 MMD"][keep_idxs]
+    column_names = ["RMSE", raw"F\:{o}rstner", raw"Mat\'{e}rn-1.5 MMD", "Sq. Exp. MMD"][keep_idxs]
     metric_labels = [L"\mathbb{E}[X]", L"\mathbb{C}\mathrm{ov}[X]", L"\mathrm{MMD}_{M_{1.5}}", L"\mathrm{MMD}_G"][keep_idxs]
     values = reduce(hcat, [IS_mean_errs,IS_cov_errs,rel_mat_mmd,rel_sqe_mmd][keep_idxs])
     group = reduce(hcat, fill(j,N_steps) for j in keep_idxs)
