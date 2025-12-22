@@ -169,6 +169,7 @@ optimizer = Utils.Nesterov()
 begin
 	my_theme = theme_latexfonts()
 	update_theme!(my_theme, Colorbar=(;spinewidth=0,ticksvisible=false,ticklabelpad=5), Axis=(;rightspinevisible=false, topspinevisible=false))
+	update_theme!(my_theme, backgroundcolor = (:white,0), fontsize=24, Axis=(backgroundcolor = (:white,0),titlesize=25, xlabelsize=23, ylabelsize=23, limits=(0.,1.,0.,1.)))
 	Makie.set_theme!(my_theme)
 end
 
@@ -238,7 +239,7 @@ begin
 end
 
 # ╔═╡ 71ea8ac0-5a61-4ec2-b100-02c71f87fe90
-with_theme(my_theme, Axis=(;xlabel=L"x", ylabel=L"y", xticks=0:0.2:1, yticks=0:0.2:1, limits=(0.,1.,0.,1.), aspect=1.), fontsize=20) do
+with_theme(my_theme, Axis=(;xlabel=L"x", ylabel=L"y", xticks=0:0.2:1, yticks=0:0.2:1, limits=(0.,1.,0.,1.), aspect=1.)) do
 	sensor_data = Utils.read_file_to_matrix("true_soln_hi_res.dat")
 	sensor_loc = Utils.read_file_to_matrix("true_soln_hi_res_grid.dat")
 	T = size(sensor_data,2)
@@ -259,6 +260,7 @@ with_theme(my_theme, Axis=(;xlabel=L"x", ylabel=L"y", xticks=0:0.2:1, yticks=0:0
 	end
 	colgap!(gl, 25)
 	map(g->rowsize!(g, 1, size(ax_j.scene)[2]), gl_colorbars)
+	resize_to_layout!(fig)
 	saveFigure("solution_snapshots", fig)
 	fig
 end
@@ -1260,7 +1262,7 @@ with_theme(my_theme, Axis=(;aspect=1., xticks=0:0.5:0.5, yticks=0:0.5:0.5, limit
 	last_fidelity = 8
 	fig = Figure(size=(px_size, 1.06px_size))
 	gl_lab = fig[1,1:4] = GridLayout()
-	Label(gl_lab[1,1], L"\hat{\pi}_%$last_fidelity")
+	Label(gl_lab[1,1], L"\tilde{\pi}_%$last_fidelity")
 	gl = fig[2:9,1:4] = GridLayout()
 	samps = pullback_samps[last_fidelity]
 	bins = max(10, min(size(samps,2) ÷ 50, 50))
@@ -1282,6 +1284,7 @@ with_theme(my_theme, Axis=(;aspect=1., xticks=0:0.5:0.5, yticks=0:0.5:0.5, limit
 	end
 	rowgap!(gl,0)
 	colgap!(gl,0)
+	resize_to_layout!(fig)
 	saveFigure("pullback_samps", fig)
 	fig
 end
@@ -1638,15 +1641,16 @@ with_theme(my_theme, Axis=(;aspect=1., xticks=0:0.25:0.75), fontsize=24, Label=(
 		bandwidth_ell = mean(sqrt.(diag(cov_ell)))*(length(rewts_ell)^(-1/6))
 		gl = fig[1, ell] = GridLayout()
 		ell_level = ell - 1
-		KDE_marginals(pts_ell, rewts_ell, bandwidth_ell; layout_handle=gl, title=L"\pi^{\mathbf{y}^*}_%$ell_level")
+		KDE_marginals(pts_ell, rewts_ell, bandwidth_ell; layout_handle=gl, title=L"\pi^{y^*}_%$ell_level")
 	end
+	resize_to_layout!(fig)
 	saveFigure("density_KDE", fig)
 	fig
 end
 
 # ╔═╡ 16039b37-9f76-474f-aeeb-9597b9fd871d
 final_pullback_pts, final_pullback_evals = nothing, nothing; with_theme(my_theme, Axis=(;aspect=1., xticks=0:0.25:0.75), fontsize=24, Label=(;fontsize=30)) do
-	pullback = pullback_trimap7
+	pullback = pullback_trimap8
 	pts_eval = reference_quad_points[1][[3,4,1,2],:]
 	N = size(pts_eval,2)
 	pullback_evals = zeros(N)
@@ -1659,7 +1663,7 @@ final_pullback_pts, final_pullback_evals = nothing, nothing; with_theme(my_theme
 	px_size = 600
 	fig = Figure(size=(1.01px_size, px_size))
 	gl = fig[1,1] = GridLayout()
-	KDE_marginals(pts_eval, rewts, bandwidth_pullback; layout_handle=gl, title=L"\hat{\pi}_9")
+	KDE_marginals(pts_eval, rewts, bandwidth_pullback; layout_handle=gl, title=L"\tilde{\pi}_8")
 	saveFigure("pullback_KDE", fig)
 	fig
 end
@@ -1676,9 +1680,9 @@ end
 # ╟─898059fd-fa4f-40c6-a2eb-8401608c6eda
 # ╟─2644a831-d7a3-4623-a1f0-3ea20b255b8a
 # ╟─7b0fc6f2-8590-4467-b584-3dc0bbfbab93
-# ╟─c52f3969-8ff8-434c-a8f9-7d2a9718f059
+# ╠═c52f3969-8ff8-434c-a8f9-7d2a9718f059
 # ╟─fb212558-8694-4e7f-a136-3d9ebb0c30cf
-# ╟─71ea8ac0-5a61-4ec2-b100-02c71f87fe90
+# ╠═71ea8ac0-5a61-4ec2-b100-02c71f87fe90
 # ╠═af5db85a-deaf-44c7-9b4d-7c8a7d75d60d
 # ╠═d65d2bb9-8b05-493d-a98e-8c90767ac26e
 # ╟─06db06c0-ff82-4f67-8621-f40ecada6717
@@ -1773,19 +1777,19 @@ end
 # ╟─e1840887-3764-465a-90cb-f3cc81f18808
 # ╟─a138715c-1821-4864-b350-7cd1465a47ae
 # ╟─c0d863ba-68db-443a-8970-556cc7b6374a
-# ╠═280e278d-5ff2-4bd7-abc8-a501cb298667
+# ╟─280e278d-5ff2-4bd7-abc8-a501cb298667
 # ╠═e7cb5f4d-7a35-4910-8a17-5fa868e63ce6
 # ╠═28d8580b-9a26-473f-b90a-d99b7f6e5fa1
 # ╟─8480f753-1a8d-4663-b6b3-e13ff0e8c48f
 # ╟─e67982f5-4007-453d-a619-8ca125de303e
-# ╠═83d3aac7-1d1b-4936-9548-92b1fae16bd8
+# ╟─83d3aac7-1d1b-4936-9548-92b1fae16bd8
 # ╠═4d2f3729-9d38-486a-8ce5-b7a301b1aa67
 # ╠═0119441a-c37c-490a-a565-dcbf940c4ce3
 # ╠═5b1a9a1f-2bc2-4262-8b16-946b08023938
 # ╠═18330db4-ea04-42ff-85ac-2dc8d397c90c
-# ╠═7d07dca1-617f-4f12-bf2f-88dd9d021d19
-# ╠═3c3072b5-9a9a-4095-b990-c55f111c635e
-# ╠═ea4638a7-2158-44b2-aff6-83761628d3e4
+# ╟─7d07dca1-617f-4f12-bf2f-88dd9d021d19
+# ╟─3c3072b5-9a9a-4095-b990-c55f111c635e
+# ╟─ea4638a7-2158-44b2-aff6-83761628d3e4
 # ╠═113ac1d4-e9b9-437c-9144-7b20aa4fbb02
 # ╠═1b1dea63-9e14-49a8-9b4e-1500734201d9
 # ╠═9ee45e12-42d6-4bc0-a3cc-e5f56c98b519
@@ -1828,5 +1832,5 @@ end
 # ╠═8d6da940-6e39-4d01-bfd5-5a957845e1fb
 # ╟─f8289393-2c1e-48dc-bacb-908754e8c58b
 # ╟─594a07d2-1567-40a3-be99-0c69de1adc3f
-# ╟─13a0969b-73d7-4e4b-a924-08341f68d5ac
-# ╟─16039b37-9f76-474f-aeeb-9597b9fd871d
+# ╠═13a0969b-73d7-4e4b-a924-08341f68d5ac
+# ╠═16039b37-9f76-474f-aeeb-9597b9fd871d

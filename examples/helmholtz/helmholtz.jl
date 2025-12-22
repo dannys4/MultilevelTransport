@@ -41,17 +41,6 @@ html"""
 </style>
 """
 
-# ╔═╡ 1f51d7be-c753-4e82-b16f-192640a3e42b
-begin
-	fig_states = Figure(size=(500,500))
-	ax_real = Axis(fig_states[1,end], title=L"Solution $u$", aspect=1., titlesize=18)
-	hreal = heatmap!(ax_real, sensor_loc[:,1], sensor_loc[:,2], ureal[2:end,1])
-	scatter!(ax_real, [0.3], [0.3], markersize=18, color=:red)
-	Colorbar(fig_states[1,end+1], hreal)
-	saveFigure("true_soln", fig_states)
-	fig_states
-end
-
 # ╔═╡ 80a21c45-8c80-4588-bd3a-e305a41e3efe
 begin
 	pde_params = ["t0", "t1"]
@@ -93,8 +82,22 @@ begin
 		Utils.create_comparison_plot2d(saveFigure, grid_1d, grid_2d, pullback, temper_beta, obs_grid_mat, obs_noise_var, level, norm_const, args...)
 	end
 	my_theme = theme_latexfonts()
+	update_theme!(my_theme, backgroundcolor = (:white,0), fontsize=24, Axis=(backgroundcolor = (:white,0),titlesize=25, xlabelsize=23, ylabelsize=23, limits=(0.,1.,0.,1.), rightspinevisible=false, topspinevisible=false), Colorbar=(;spinewidth=0,ticksvisible=false,ticklabelpad=5))
 	set_theme!(my_theme)
 	md"### Create plot arguments"
+end
+
+# ╔═╡ 1f51d7be-c753-4e82-b16f-192640a3e42b
+with_theme(my_theme) do
+	fig_states = Figure(size=(600,500))
+	ax_real = Axis(fig_states[1,1], aspect=1., titlesize=18, xlabel=L"x", ylabel=L"y")
+	hreal = contourf!(ax_real, sensor_loc[:,1], sensor_loc[:,2], ureal[2:end,1])
+	scatter!(ax_real, [0.3], [0.3], markersize=25, color=:black)
+	scatter!(ax_real, [0.3], [0.3], markersize=18, color=:red)
+	Colorbar(fig_states[1,2], hreal, label=L"u(x,y)", tellheight=true)
+	resize_to_layout!(fig_states)
+	saveFigure("true_soln", fig_states)
+	fig_states
 end
 
 # ╔═╡ 3590be8d-c70a-4e36-b731-414af888e1eb
@@ -676,6 +679,9 @@ begin
 	@info "Level 6: total evaluations $(sum(length, eval_dicts)), inv. temp $temper_beta6, rESS $rESS6"
 end
 
+# ╔═╡ b2240531-6f82-459d-96dd-9c46db511aa0
+
+
 # ╔═╡ 8e6d796a-5903-4369-9a94-b8104516c5fb
 create_quad_plot2d(pts6_final, wts6_final, 6)
 
@@ -791,9 +797,6 @@ begin
 	temper_beta8, pts8_final, wts8_final, rESS8 = find_beta(dim, obs_noise_var, biasing_dists, eval_dicts, temper_beta7, temper_candidates, rESS_discount*rESS7)
 	@info "Level 8: total evaluations $(sum(length, eval_dicts)), inv. temp $temper_beta8, rESS $rESS8"
 end
-
-# ╔═╡ b2240531-6f82-459d-96dd-9c46db511aa0
-
 
 # ╔═╡ bb8a93e2-ea03-46f6-a03a-e5b4bac9a467
 length(wts8_final)
@@ -1167,7 +1170,7 @@ create_quad_plot2d(pts15_final, wts15_final, 15)
 
 # ╔═╡ 77105f13-9a24-42b0-b60a-982efee5616a
 begin
-	total_order_15 = 13
+	total_order_15 = 12
 	serialize_prefix_15 = joinpath(img_prefix, "serial/15/")
 	maxiters_15 = 1000
 	L2_15 = 1e-3
@@ -1376,9 +1379,9 @@ end
 
 # ╔═╡ 88be29d4-a45b-48d6-bb5b-4c7c286213b5
 with_theme(my_theme, Axis=(;limits=(0.,1.,0.,1.), aspect=1., titlesize=25), fontsize=20) do
-	j, num_levels, logratio_cmap = 12, 10, :balance
-	c = x->clip(x,-100,100)
-	ptsj, wtsj = pts5_final, wts5_final
+	j, num_levels, logratio_cmap = 15, 10, :balance
+	c = x->clip(x,-50,50)
+	ptsj, wtsj = pts15_final, wts15_final
 	fine_grid, fine_grid_mesh_mat, fine_grid_obs = grid_1d, grid_2d, obs_grid_mat
 	px_size = 400
 	fig = Figure(size=(2.8*px_size, 2.3*px_size))
@@ -1404,8 +1407,8 @@ with_theme(my_theme, Axis=(;limits=(0.,1.,0.,1.), aspect=1., titlesize=25), font
 	@info "" colorrange_logratio
 	levels_logratio = range(colorrange_logratio[1], colorrange_logratio[2], length=20)
 	ax_true = Axis(gl_dens[1,1], title=L"\pi_{%$j}")
-	ax_pullback = Axis(gl_dens[1,2], title=L"\hat{\pi}_{%$j}")
-	ax_logratio = Axis(gl_dens[1,3], title=L"\pi_{%$j}\,\log\,\frac{\pi_{%$j}}{\hat{\pi}_{%$j}}")
+	ax_pullback = Axis(gl_dens[1,2], title=L"\tilde{\pi}_{%$j}")
+	ax_logratio = Axis(gl_dens[1,3], title=L"\pi_{%$j}\,\log\,\frac{\pi_{%$j}}{\tilde{\pi}_{%$j}}")
 	heatmap!(ax_true, fine_grid, fine_grid, pdf_true, colorrange=colorrange_pdf)
 	heatmap!(ax_pullback, fine_grid, fine_grid, pdf_pullback, colorrange=colorrange_pdf)
 	heatmap!(ax_logratio, fine_grid, fine_grid, logratio, colormap = logratio_cmap, colorrange=colorrange_logratio)
@@ -1426,10 +1429,11 @@ with_theme(my_theme, Axis=(;limits=(0.,1.,0.,1.), aspect=1., titlesize=25), font
 	colsize!(gl_quad, 2, px_size/20)
 	colgap!(gl_quad, 0)
 	gl_samps = gl_other[1,2] = GridLayout()
-	ax_pullback_samps = Axis(gl_samps[1,1], title=L"\hat{\theta}_{%$j}\sim\hat{\pi}_{%$j}", xlabel=L"x", ylabel=L"y")
+	ax_pullback_samps = Axis(gl_samps[1,1], title=L"\tilde{\theta}_{%$j}\sim\tilde{\pi}_{%$j}", xlabel=L"x", ylabel=L"y")
 	ax_pullback_samps.alignmode = Mixed(left=gl_quad_left_pad)
 	scatter!(pullback_samps[j], color=(:black, 0.15))
 	colsize!(gl_samps, 1, gl_quad_left_pad+px_size)
+	resize_to_layout!(fig)
 	saveFigure("pullback_composite", fig)
 	fig
 end
@@ -1491,9 +1495,9 @@ end
 # ╟─5a93d456-557c-4613-a73a-d2c0877e870f
 # ╠═c98a14fc-b7f7-4c8a-8d0c-2873550b77d9
 # ╠═b0fd5474-620f-47c5-905b-21f1aaeec745
-# ╠═1f51d7be-c753-4e82-b16f-192640a3e42b
 # ╠═80a21c45-8c80-4588-bd3a-e305a41e3efe
-# ╟─e095d43b-388c-4367-b1b8-d1fd50e1e640
+# ╠═e095d43b-388c-4367-b1b8-d1fd50e1e640
+# ╠═1f51d7be-c753-4e82-b16f-192640a3e42b
 # ╟─4a692257-2328-43d2-9604-cf888e1deabd
 # ╟─3590be8d-c70a-4e36-b731-414af888e1eb
 # ╟─640521d7-86a2-41a7-b23a-fdc9f1bc011e

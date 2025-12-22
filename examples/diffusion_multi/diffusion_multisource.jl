@@ -64,7 +64,8 @@ end
 # ╔═╡ d42b8f6a-323e-4b69-a1c3-d0ec0455f3ad
 begin
 	my_theme = theme_latexfonts()
-	update_theme!(my_theme, Colorbar=(;spinewidth=0,ticksvisible=false,ticklabelpad=5), Axis=(;rightspinevisible=false, topspinevisible=false))
+	update_theme!(my_theme)
+	update_theme!(my_theme, backgroundcolor = (:white,0), fontsize=24, Axis=(backgroundcolor = (:white,0),titlesize=25, xlabelsize=23, ylabelsize=23, limits=(0.,1.,0.,1.), rightspinevisible=false, topspinevisible=false), Colorbar=(;spinewidth=0,ticksvisible=false,ticklabelpad=5))
 	Makie.set_theme!(my_theme)
 end
 
@@ -108,28 +109,34 @@ begin
 	md"Mean of hi-fidelity likelihood is ($(ref_mean[1]), $(ref_mean[2]))"
 end
 
+# ╔═╡ 63668ca0-98b1-4206-b9c6-44e16cdf85ec
+begin
+	fine_grid_logdens = map(x->(-x/(2obs_noise_var)) .- log(mean(exp.(-x/(2obs_noise_var)))), fine_grid_obs)
+	fine_grid_dens = [fine_grid_logdens[1], fine_grid_logdens[2]-fine_grid_logdens[1], fine_grid_logdens[3]-fine_grid_logdens[2]]
+	map(x->exp(maximum(x)-minimum(x)), fine_grid_dens)
+end
+
 # ╔═╡ 73edbc2e-c75a-4b4e-aacc-6e73d5982387
-with_theme(my_theme, Axis=(;aspect=1.,limits=(0.,1.,0.,1.), xticks=0:0.2:0.8, yticks=0:0.2:1, xlabel=L"x", ylabel=L"y"), fontsize=20) do
+with_theme(my_theme, Axis=(;aspect=1.,limits=(0.,1.,0.,1.), xticks=0:0.2:0.8, yticks=0:0.2:1, xlabel=L"x", ylabel=L"y")) do
 	px_size=500
 	fig = Figure(size=(2.5*px_size, px_size))
 	gl = fig[1,1] = GridLayout()
-	contour_levels = 20
-	fine_grid_logpdf = map(x->(-x/(2*obs_noise_var)) .- log(mean(exp.(x))), fine_grid_obs)
-	fine_grid_dens = map(j-> j==1 ? fine_grid_logpdf[j] : fine_grid_logpdf[j] - fine_grid_logpdf[j-1], 1:3)
-	colorrange = [m(map(m, fine_grid_dens)) for m in (minimum, maximum)]
+	contour_levels = 30
+	colorrange = [exp.(m(map(m, fine_grid_dens))) for m in (minimum, maximum)]
 	levels = range(colorrange..., length=contour_levels)
 	ax_j = nothing
 	for j in eachindex(obs_interfaces)
-		title = j == 1 ? L"\log\,\pi_0" : L"\log\,\pi_{%$(j-1)}/\pi_{%$(j-2)}"
+		title = j == 1 ? L"\,\pi_0" : L"\,\pi_{%$(j-1)}/\pi_{%$(j-2)}"
 		ax_j = Axis(gl[1,j]; title)
 		j!=1 && hideydecorations!(ax_j)
-		contourf!(ax_j, fine_grid, fine_grid, fine_grid_dens[j]; levels)
+		contourf!(ax_j, fine_grid, fine_grid, exp.(fine_grid_dens[j]); levels)
 	end
 	colgap!(gl, 0)
 	gl_cb = fig[1,2] = GridLayout()
 	Colorbar(gl_cb[1,1]; colorrange, tellheight=true)
 	rowsize!(gl_cb, 1, size(ax_j.scene)[2])
-	saveFigure("log_likelihoods", fig)
+	resize_to_layout!(fig)
+	saveFigure("likelihoods", fig)
 	fig
 end
 
@@ -1040,8 +1047,8 @@ with_theme(my_theme, Axis=(;limits=(0.,1.,0.,1.), aspect=1.), fontsize=20) do
 	levels_pdf = range(colorrange_pdf[1], colorrange_pdf[2], length=num_levels)
 	levels_logratio = range(-logratio_max, logratio_max, length=20)
 	ax_true = Axis(gl_dens[1,1], title=L"\pi_{%$j}")
-	ax_pullback = Axis(gl_dens[1,2], title=L"\hat{\pi}_{%$j}")
-	ax_logratio = Axis(gl_dens[1,3], title=L"\pi_{%$j}\,\log\,\frac{\pi_{%$j}}{\hat{\pi}_{%$j}}")
+	ax_pullback = Axis(gl_dens[1,2], title=L"\tilde{\pi}_{%$j}")
+	ax_logratio = Axis(gl_dens[1,3], title=L"\pi_{%$j}\,\log\,\frac{\pi_{%$j}}{\tilde{\pi}_{%$j}}")
 	contourf!(ax_true, fine_grid, fine_grid, pdf_true, levels=levels_pdf)
 	contourf!(ax_pullback, fine_grid, fine_grid, pdf_pullback, levels=levels_pdf)
 	contourf!(ax_logratio, fine_grid, fine_grid, logratio, colormap = logratio_cmap, levels=levels_logratio, extendhigh=:black)
@@ -1062,7 +1069,7 @@ with_theme(my_theme, Axis=(;limits=(0.,1.,0.,1.), aspect=1.), fontsize=20) do
 	colsize!(gl_quad, 2, px_size/20)
 	colgap!(gl_quad, 0)
 	gl_samps = gl_other[1,2] = GridLayout()
-	ax_pullback_samps = Axis(gl_samps[1,1], title=L"\hat{\theta}_{%$j}\sim\hat{\pi}_{%$j}", xlabel=L"x", ylabel=L"y")
+	ax_pullback_samps = Axis(gl_samps[1,1], title=L"\tilde{\theta}_{%$j}\sim\tilde{\pi}_{%$j}", xlabel=L"x", ylabel=L"y")
 	ax_pullback_samps.alignmode = Mixed(left=gl_quad_left_pad)
 	scatter!(pullback_samps[j], color=(:black, 0.15))
 	colsize!(gl_samps, 1, gl_quad_left_pad+px_size)
@@ -1248,6 +1255,7 @@ end
 # ╠═d42b8f6a-323e-4b69-a1c3-d0ec0455f3ad
 # ╟─83c58e85-e1a6-43ac-9d32-d0eeb389f27e
 # ╟─76cae162-ab31-422e-a5d8-fa250f5b86c7
+# ╠═63668ca0-98b1-4206-b9c6-44e16cdf85ec
 # ╠═73edbc2e-c75a-4b4e-aacc-6e73d5982387
 # ╟─b7599481-2041-46a1-8622-8dd775adbca9
 # ╠═fc443363-c799-4e1b-9820-14daa68b7274

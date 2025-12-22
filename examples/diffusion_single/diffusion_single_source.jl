@@ -158,6 +158,7 @@ end
 # ╔═╡ 7c673a44-64b0-4ba6-b408-9145f853886a
 begin
 	my_theme = theme_latexfonts()
+	update_theme!(my_theme, backgroundcolor = (:white,0), fontsize=24, Axis=(backgroundcolor = (:white,0),titlesize=25, xlabelsize=23, ylabelsize=23, limits=(0.,1.,0.,1.)))
 	Makie.set_theme!(my_theme)
 end
 
@@ -175,30 +176,31 @@ begin
 end
 
 # ╔═╡ af0986d7-4fd2-4c7a-aeee-2cee66093916
-with_theme(my_theme, Axis=(;titlesize=20, xlabelsize=18, ylabelsize=18)) do
+with_theme(my_theme) do
 	px_size=500
 	fig = Figure(size=(2.5*px_size, px_size))
 	gl = fig[1,1] = GridLayout()
 	contour_levels = 20
-	colorrange = (minimum(map(minimum, fine_grid_dens)), maximum(map(maximum, fine_grid_dens)))
+	colorrange = exp.([minimum(map(minimum, fine_grid_dens)), maximum(map(maximum, fine_grid_dens))])
 	cf = nothing
 	levels = range(colorrange..., length=contour_levels)
 	ax_j = nothing
 	for j in eachindex(obs_interfaces)
-		title = j == 1  ? L"\log\,\pi_0" : L"\log\,\pi_{%$(j-1)}/\pi_{%$(j-2)}"
+		title = j == 1  ? L"\pi_0" : L"\pi_{%$(j-1)}/\pi_{%$(j-2)}"
 		xlabel = L"x"
 		ylabel = j == 1 ? L"y" : ""
 		ax_j = Axis(gl[1,j], aspect=1.; xlabel, ylabel, title, xticks=(0.0:0.2:0.8))
 		xlims!(ax_j, 0.,1.)
 		ylims!(ax_j, 0.,1.)
-		cf = contourf!(ax_j, fine_grid, fine_grid, fine_grid_dens[j]; levels)
+		cf = contourf!(ax_j, fine_grid, fine_grid, exp.(fine_grid_dens[j]); levels)
 		j != 1 && hideydecorations!(ax_j)
 	end
 	colgap!(gl, 0)
 	gl_cb = fig[1,2] = GridLayout()
-	Colorbar(gl_cb[1,1]; colorrange, tellheight=true)
+	Colorbar(gl_cb[1,1]; colorrange=colorrange, tellheight=true)
 	rowsize!(gl_cb, 1, size(ax_j.scene)[2])
-	saveFigure("log_likelihoods", fig)
+	resize_to_layout!(fig)
+	saveFigure("likelihoods", fig)
 	fig
 end
 
@@ -755,66 +757,80 @@ create_comparison_plot(pullback_trimap5, temper_beta5, fidelity5, 5)
 pullback_samples(trimap5_comp, fidelity5, 5)
 
 # ╔═╡ 7259e32c-e793-4174-b091-22a5e51086d2
-# begin
-# 	fidelity6 = get_next_fidelity(fidelity5, temper_beta5, temper_thresholds)
-# 	while length(biasing_dists[fidelity6]) > 0 && biasing_dists[fidelity6][end] === pullback_trimap5
-# 		pop!(biasing_dists[fidelity6])
-# 		pop!(eval_dicts[fidelity6])
-# 	end
-# 	N_eval6 = 25
-# 	rng6 = copy(rng5)
-# 	pts6_ref = Utils.qmc_points(rng6, dim, N_eval6)
-# 	pts6_targ = Inverse(trimap5_comp, zeros(0,N_eval6), pts6_ref)
-# 	logpdf_pts6 = zeros(N_eval6)
-# 	logpdf!(logpdf_pts6, pullback_trimap5, pts6_targ)
-# 	pde_eval_dict6 = Utils.pde_eval_dict_T()
-# 	@progress for j in 1:N_eval6
-# 		pde_eval = observe(obs_interfaces[fidelity6],pts6_targ[:,j])
-# 		pde_eval_dict6[pts6_targ[:,j]] = (pde_eval,logpdf_pts6[j])
-# 	end
-# 	push!(biasing_dists[fidelity6], pullback_trimap5)
-# 	push!(eval_dicts[fidelity6], pde_eval_dict6)
-# end
+begin
+	fidelity6 = get_next_fidelity(fidelity5, temper_beta5, temper_thresholds)
+	while length(biasing_dists[fidelity6]) > 0 && biasing_dists[fidelity6][end] === pullback_trimap5
+		pop!(biasing_dists[fidelity6])
+		pop!(eval_dicts[fidelity6])
+	end
+	N_eval6 = 25
+	rng6 = copy(rng5)
+	pts6_ref = Utils.qmc_points(rng6, dim, N_eval6)
+	pts6_targ = Inverse(trimap5_comp, zeros(0,N_eval6), pts6_ref)
+	logpdf_pts6 = zeros(N_eval6)
+	logpdf!(logpdf_pts6, pullback_trimap5, pts6_targ)
+	pde_eval_dict6 = Utils.pde_eval_dict_T()
+	@progress for j in 1:N_eval6
+		pde_eval = observe(obs_interfaces[fidelity6],pts6_targ[:,j])
+		pde_eval_dict6[pts6_targ[:,j]] = (pde_eval,logpdf_pts6[j])
+	end
+	push!(biasing_dists[fidelity6], pullback_trimap5)
+	push!(eval_dicts[fidelity6], pde_eval_dict6)
+end
 
 # ╔═╡ 79ce613a-8dc6-49d7-97a0-ac444ce162cd
-# begin
-# 	temper_beta6, pts6_final, wts6_final, rESS6 = find_beta(dim, obs_noise_var, biasing_dists[fidelity6], eval_dicts[fidelity6], temper_beta5, temper_candidates, rESS_discount*rESS5, temper_thresholds[fidelity6+1])
-# 	@info "Level 6: Fidelity $fidelity6, total evaluations $(length(wts6_final)), inv. temp $temper_beta6, rESS $rESS6"
-# end
+begin
+	temper_beta6, pts6_final, wts6_final, rESS6 = find_beta(dim, obs_noise_var, biasing_dists[fidelity6], eval_dicts[fidelity6], temper_beta5, temper_candidates, rESS_discount*rESS5, temper_thresholds[fidelity6+1])
+	@info "Level 6: Fidelity $fidelity6, total evaluations $(length(wts6_final)), inv. temp $temper_beta6, rESS $rESS6"
+end
 
 # ╔═╡ b3a37c6e-f3b2-45ef-92d1-e24c43ff046c
-# create_quad_plot2d(pts6_final, wts6_final, 6)
+create_quad_plot2d(pts6_final, wts6_final, 6)
 
 # ╔═╡ 699428d1-f532-405a-a55d-c1c59ba1239b
-# begin
-# 	total_order_6 = 4
-# 	L2_6 = 1e-3
-# 	maxiters_6 = 1_000
-# 	serialize_prefix_6 = joinpath(img_prefix, "serial/6/")
-# 	if fidelity6 == fidelity5
-# 		trimap6,_ = Utils.TrainTransport_UniformRef(total_order_6, pts6_final, wts6_final, maxiters=maxiters_6, solver=optimizer, L2_penalty=Returns(L2_6), serialize_prefix=serialize_prefix_6)
-# 	else
-# 		trimap6,_ = Utils.TrainTransport_UniformPullbackRef(total_order_6, pts6_final, wts6_final, trimap5_comp, maxiters=maxiters_6, solver=optimizer, L2_penalty=Returns(L2_6), serialize_prefix=serialize_prefix_6)
-# 	end
-# end
+begin
+	total_order_6 = 7
+	L2_6 = 1e-3
+	maxiters_6 = 1_000
+	serialize_prefix_6 = joinpath(img_prefix, "serial/6/")
+	if fidelity6 == fidelity5
+		trimap6,_ = Utils.TrainTransport_UniformRef(total_order_6, pts6_final, wts6_final, maxiters=maxiters_6, solver=optimizer, L2_penalty=Returns(L2_6), serialize_prefix=serialize_prefix_6)
+	else
+		trimap6,_ = Utils.TrainTransport_UniformPullbackRef(total_order_6, pts6_final, wts6_final, trimap5_comp, maxiters=maxiters_6, solver=optimizer, L2_penalty=Returns(L2_6), serialize_prefix=serialize_prefix_6)
+	end
+end
 
 # ╔═╡ d462a417-8176-4d0a-bf0d-bc2f44674cba
-# begin
-# 	trimap6_comp = nothing
-# 	if fidelity6 == fidelity5
-# 		trimap6_comp = trimap6
-# 	else
-# 		trimap6_comp = ComposedMap([trimap6, trimap5_comp])
-# 	end
-# 	pullback_trimap6 = Utils.PullbackDistribution(trimap6_comp, ref_distribution)
-# 	md"Now we create $\overline{S}_6$"
-# end
+begin
+	trimap6_comp = nothing
+	if fidelity6 == fidelity5
+		trimap6_comp = trimap6
+	else
+		trimap6_comp = ComposedMap([trimap6, trimap5_comp])
+	end
+	pullback_trimap6 = Utils.PullbackDistribution(trimap6_comp, ref_distribution)
+	md"Now we create $\overline{S}_6$"
+end
 
 # ╔═╡ a0dd3cda-6a14-4413-ac07-43f2f3648151
-# create_comparison_plot(pullback_trimap6, temper_beta6, fidelity6, 6)
+create_comparison_plot(pullback_trimap6, temper_beta6, fidelity6, 6)
 
 # ╔═╡ fba1f3cf-235e-42fa-bf7d-0c5cc3a486ca
-# pullback_samples(trimap6_comp, fidelity6, 6)
+pullback_samples(trimap6_comp, fidelity6, 6)
+
+# ╔═╡ 0cef5dc9-5385-481a-86f0-69b5fa3f5f62
+begin
+	macro iteration_value(j, prefix, suffix)
+		quote
+			x = Symbol($prefix * string($j) * $suffix)
+			eval(x)
+		end
+	end
+	num_coeff_0, num_coeff_1, num_coeff_2, num_coeff_3, num_coeff_4, num_coeff_5, num_coeff_6 = map(numCoeffs, [trimap0, trimap1, trimap2, trimap3, trimap4, trimap5, trimap6])
+	function hyperparam_vector(j, prefixes=["fidelity", "temper_beta", "N_eval", "num_coeff_", "maxiters_"])
+		[@eval(@iteration_value($j,$prefix,"")) for prefix in prefixes]
+	end
+end
 
 # ╔═╡ bbd1b05e-7ca6-488e-9929-2003f6589622
 # @info "" kl_0_to_end kl_1_to_end kl_2_to_end kl_3_to_end kl_4_to_end; @info "" kl_0_to_0 kl_1_to_1 kl_2_to_2 kl_3_to_3 kl_4_to_4
@@ -864,113 +880,17 @@ begin
 	# mean_4, cov_4 = Utils.weighted_moments(pts4_final, wts4_final)
 end
 
-# ╔═╡ cf4ca9b1-cbb7-4cce-ada7-077db8ef899a
-
-# function get_moments_error(pts, wts, mean_true, cov_true)
-#     dim = size(pts,1)
-#     prior_mean, prior_cov = fill(0.5,dim), I(dim)/12
-#     prior_mean_dist = norm(prior_mean - mean_true)
-#     prior_cov_dist = Utils.forstner_dist(prior_cov, cov_true)
-#     mu, sigma = Utils.weighted_moments(pts, wts)
-#     mu_err = norm(mu - mean_true)
-#     mu_err /= prior_mean_dist > 100eps() ? prior_mean_dist : 1.
-#     sigma_err = Utils.forstner_dist(sigma, cov_true)
-#     sigma_err /= prior_cov_dist > 100eps() ? prior_cov_dist : 1.
-#     mu, sigma, mu_err, sigma_err
-# end
-
-
-# ╔═╡ 0cef5dc9-5385-481a-86f0-69b5fa3f5f62
-begin
-	macro iteration_value(j, prefix, suffix)
-		quote
-			x = Symbol($prefix * string($j) * $suffix)
-			eval(x)
-		end
-	end
-	num_coeff_0, num_coeff_1, num_coeff_2, num_coeff_3, num_coeff_4, num_coeff_5 = map(numCoeffs, [trimap0, trimap1, trimap2, trimap3, trimap4, trimap5])
-	function hyperparam_vector(j, prefixes=["fidelity", "temper_beta", "N_eval", "num_coeff_", "maxiters_"])
-		[@eval(@iteration_value($j,$prefix,"")) for prefix in prefixes]
-	end
-end
-
-# ╔═╡ c8c8e701-e9d1-41f5-9adb-9351ac0ec2f9
-with_theme(my_theme, Axis=(;aspect=1.0, limits=(0.,1.,0.,1.), ylabelrotation=0), fontsize=24) do
-	which_j = [0,4,5]
-	px_size = 250
-    fig = Figure(size=(0.873*4*px_size, 3*px_size))
-	gl = fig[1:3,1:4] = GridLayout()
-	eval_tuple = []
-	logratio_cmap = :balance
-	for j in which_j
-		fidelity_j, temper_beta_j, pullback_trimap_j = hyperparam_vector(j, ["fidelity", "temper_beta", "pullback_trimap"])
-		norm_const_j = Utils.create_norm_const_true(reference_quad_weights[fidelity_j], reference_quad_evals[fidelity_j], temper_beta_j, obs_noise_var)
-	    pullback_logpdf = zeros(size(fine_grid_mesh_mat, 2))
-	    logpdf!(pullback_logpdf, pullback_trimap_j, fine_grid_mesh_mat)
-	    pullback_logpdf = reshape(pullback_logpdf, length(fine_grid), :)
-	    log_true = -temper_beta_j * fine_grid_obs[fidelity_j] / (2obs_noise_var) .- log(norm_const_j)
-		push!(eval_tuple, (j, exp.(pullback_logpdf), exp.(log_true), (log_true - pullback_logpdf) .* exp.(log_true)))
-	end
-	colorrange_pdf = [m(m(m(p[p .< Inf]) for p in (p1,p2)) for (_,p1,p2,_) in eval_tuple) for m in [minimum, maximum]]
-	absmax_logratio = maximum(maximum(abs.(t[end][t[end] .< Inf])) for t in eval_tuple)
-	num_levels = 10
-	levels_pdf = range(colorrange_pdf[1], colorrange_pdf[2], length=num_levels)
-	levels_logratio = range(-absmax_logratio, absmax_logratio, length=num_levels)
-	for (row, (j, pullback_pdf, dens_true, logratio)) in enumerate(eval_tuple)
-		gl_j = gl[row,1] = GridLayout()
-		title1 = row == 1 ? L"\pi_j" : ""
-		title2 = row == 1 ? L"\hat{\pi}_j" : ""
-		title_logratio = row == 1 ? L"\pi_j\ \log \frac{\pi_j}{\hat{\pi}_j}" : ""
-		title_samps = row == 1 ? L"\hat{\theta}_j\sim\hat{\pi}_j" : ""
-	    ax1 = Axis(gl_j[1, 1], ylabel=L"j=%$j", title=title1)
-	    ax2 = Axis(gl_j[1, 2], title=title2)
-	    ax_samps = Axis(gl_j[1, 3], title=title_samps)
-	    ax_logratio = Axis(gl_j[1, 4], title=title_logratio)
-		map(hidexdecorations!, [ax1,ax2,ax_logratio,ax_samps])
-		map(a->hideydecorations!(a,label=false), [ax1,ax2,ax_logratio,ax_samps])
-	    contourf!(ax1, fine_grid, fine_grid, dens_true, levels=levels_pdf)
-	    contourf!(ax2, fine_grid, fine_grid, pullback_pdf, levels=levels_pdf)
-		logratio[logratio .== Inf] .= 10000
-	    contourf!(ax_logratio, fine_grid, fine_grid, logratio, colormap = logratio_cmap, levels=levels_logratio, extendhigh=:black)
-		scatter!(ax_samps, pullback_samps[j], markersize=7, color=(:black, 0.08))
-		colgap!(gl_j, 0)
-	end
-	rowgap!(gl, 0)
-	gl_cb1 = fig[4,1:2] = GridLayout()
-	Colorbar(gl_cb1[1,1], colorrange=colorrange_pdf, vertical=false, flipaxis=false)
-	gl_cb2 = fig[4,4] = GridLayout()
-	Colorbar(gl_cb2[1,1], colorrange=(-absmax_logratio,absmax_logratio), colormap = logratio_cmap, vertical=false, flipaxis=false)
-    saveFigure("compact_pullback", fig)
-    fig
-end
-
-# ╔═╡ b7a4656e-a9a8-41cb-9658-eda76c8de870
-with_theme(my_theme, fontsize=20, Axis=(;limits=(0.,1.,0.,1.), xlabel=L"x", ylabel=L"y", aspect=1.)) do
-	which_j = [0,4,5]
-	px_size=500
-	fig = Figure(size=(2.5*px_size,px_size))
-	gl = fig[1,1] = GridLayout()
-	for (col,j) in enumerate(which_j)
-		ax_j = Axis(gl[1,col], title=L"\hat{\theta}_{%$j}\sim \hat{\pi}_{%$j}", xticks=0:0.2:0.8, yticks=0:0.2:0.8)
-		col > 1 && hideydecorations!(ax_j, grid=false)
-		scatter!(pullback_samps[j], color=(:black,0.1))
-	end
-	colgap!(gl, 0)
-	saveFigure("pullback_samps_024", fig)
-	fig
-end
-
 # ╔═╡ 78a65061-5754-47a9-9303-1b81162f9101
 begin
-	pts_final, wts_final = [[@eval(@iteration_value($j,$pre,"_final")) for j in 0:5] for pre in ("pts","wts")]
+	pts_final, wts_final = [[@eval(@iteration_value($j,$pre,"_final")) for j in 0:6] for pre in ("pts","wts")]
 	moments_errors = [Utils.get_moments_error(quad..., mean_true, cov_true) for quad in zip(pts_final, wts_final)]
 	IS_mean_errs, IS_cov_errs = [[error[j] for error in moments_errors] for j in 3:4]
 end
 
 # ╔═╡ df94eab7-9959-45b2-8d85-4162dc71059c
-with_theme(my_theme, Axis=(;aspect=1., limits=(0.,1.,0.,1.), rightspinevisible=false, topspinevisible=false), Colorbar=(;spinewidth=0,ticksvisible=false,ticklabelpad=5), fontsize=24) do
+with_theme(my_theme, Axis=(;rightspinevisible=false, topspinevisible=false), Colorbar=(;spinewidth=0,ticksvisible=false,ticklabelpad=5), fontsize=24) do
 	px_scale = 500
-	which_idx = [0,4,5]
+	which_idx = [0,4,6]
 	fig = Figure(size=(2.6*px_scale,px_scale))
 	gl = fig[1,1] = GridLayout()
 	all_plot_pts, all_plot_wts = pts_final[which_idx .+ 1], wts_final[which_idx .+ 1]
@@ -993,7 +913,91 @@ with_theme(my_theme, Axis=(;aspect=1., limits=(0.,1.,0.,1.), rightspinevisible=f
 	gl_cb = fig[1,2] = GridLayout()
 	Colorbar(gl_cb[1,1]; colorrange, label=L"\log(N_j w_j)", tellheight=true)
 	rowsize!(gl_cb, 1, size(ax_j.scene)[2])
+	resize_to_layout!(fig)
 	saveFigure("quadrule_"*join(string.(which_idx),""), fig)
+	fig
+end
+
+# ╔═╡ cf4ca9b1-cbb7-4cce-ada7-077db8ef899a
+
+# function get_moments_error(pts, wts, mean_true, cov_true)
+#     dim = size(pts,1)
+#     prior_mean, prior_cov = fill(0.5,dim), I(dim)/12
+#     prior_mean_dist = norm(prior_mean - mean_true)
+#     prior_cov_dist = Utils.forstner_dist(prior_cov, cov_true)
+#     mu, sigma = Utils.weighted_moments(pts, wts)
+#     mu_err = norm(mu - mean_true)
+#     mu_err /= prior_mean_dist > 100eps() ? prior_mean_dist : 1.
+#     sigma_err = Utils.forstner_dist(sigma, cov_true)
+#     sigma_err /= prior_cov_dist > 100eps() ? prior_cov_dist : 1.
+#     mu, sigma, mu_err, sigma_err
+# end
+
+
+# ╔═╡ c8c8e701-e9d1-41f5-9adb-9351ac0ec2f9
+with_theme(my_theme, Axis=(;aspect=1.0, limits=(0.,1.,0.,1.), ylabelrotation=0), fontsize=24) do
+	which_j = [0,4,6]
+	px_size = 250
+    fig = Figure(size=(0.865*4*px_size, 3*px_size))
+	gl = fig[1:3,1:4] = GridLayout()
+	eval_tuple = []
+	logratio_cmap = :balance
+	for j in which_j
+		fidelity_j, temper_beta_j, pullback_trimap_j = hyperparam_vector(j, ["fidelity", "temper_beta", "pullback_trimap"])
+		norm_const_j = Utils.create_norm_const_true(reference_quad_weights[fidelity_j], reference_quad_evals[fidelity_j], temper_beta_j, obs_noise_var)
+	    pullback_logpdf = zeros(size(fine_grid_mesh_mat, 2))
+	    logpdf!(pullback_logpdf, pullback_trimap_j, fine_grid_mesh_mat)
+	    pullback_logpdf = reshape(pullback_logpdf, length(fine_grid), :)
+	    log_true = -temper_beta_j * fine_grid_obs[fidelity_j] / (2obs_noise_var) .- log(norm_const_j)
+		push!(eval_tuple, (j, exp.(pullback_logpdf), exp.(log_true), (log_true - pullback_logpdf) .* exp.(log_true)))
+	end
+	colorrange_pdf = [m(m(m(p[p .< Inf]) for p in (p1,p2)) for (_,p1,p2,_) in eval_tuple) for m in [minimum, maximum]]
+	absmax_logratio = maximum(maximum(abs.(t[end][t[end] .< Inf])) for t in eval_tuple)
+	num_levels = 10
+	levels_pdf = range(colorrange_pdf[1], colorrange_pdf[2], length=num_levels)
+	levels_logratio = range(-absmax_logratio, absmax_logratio, length=num_levels)
+	for (row, (j, pullback_pdf, dens_true, logratio)) in enumerate(eval_tuple)
+		gl_j = gl[row,1] = GridLayout()
+		title1 = row == 1 ? L"\pi_j" : ""
+		title2 = row == 1 ? L"\tilde{\pi}_j" : ""
+		title_logratio = row == 1 ? L"\pi_j\ \log \frac{\pi_j}{\tilde{\pi}_j}" : ""
+		title_samps = row == 1 ? L"\tilde{\theta}_j\sim\tilde{\pi}_j" : ""
+	    ax1 = Axis(gl_j[1, 1], ylabel=L"j=%$j", title=title1)
+	    ax2 = Axis(gl_j[1, 2], title=title2)
+	    ax_samps = Axis(gl_j[1, 3], title=title_samps)
+	    ax_logratio = Axis(gl_j[1, 4], title=title_logratio)
+		map(hidexdecorations!, [ax1,ax2,ax_logratio,ax_samps])
+		map(a->hideydecorations!(a,label=false), [ax1,ax2,ax_logratio,ax_samps])
+	    contourf!(ax1, fine_grid, fine_grid, dens_true, levels=levels_pdf)
+	    contourf!(ax2, fine_grid, fine_grid, pullback_pdf, levels=levels_pdf)
+		logratio[logratio .== Inf] .= 10000
+	    contourf!(ax_logratio, fine_grid, fine_grid, logratio, colormap = logratio_cmap, levels=levels_logratio, extendhigh=:black)
+		scatter!(ax_samps, pullback_samps[j], markersize=7, color=(:black, 0.08))
+		colgap!(gl_j, 0)
+	end
+	rowgap!(gl, 0)
+	gl_cb1 = fig[4,1:2] = GridLayout()
+	Colorbar(gl_cb1[1,1], colorrange=colorrange_pdf, vertical=false, flipaxis=false)
+	gl_cb2 = fig[4,4] = GridLayout()
+	Colorbar(gl_cb2[1,1], colorrange=(-absmax_logratio,absmax_logratio), colormap = logratio_cmap, vertical=false, flipaxis=false)
+	resize_to_layout!(fig)
+    saveFigure("compact_pullback", fig)
+    fig
+end
+
+# ╔═╡ b7a4656e-a9a8-41cb-9658-eda76c8de870
+with_theme(my_theme, fontsize=20, Axis=(;limits=(0.,1.,0.,1.), xlabel=L"x", ylabel=L"y", aspect=1.)) do
+	which_j = [0,4,6]
+	px_size=500
+	fig = Figure(size=(2.5*px_size,px_size))
+	gl = fig[1,1] = GridLayout()
+	for (col,j) in enumerate(which_j)
+		ax_j = Axis(gl[1,col], title=L"\tilde{\theta}_{%$j}\sim \tilde{\pi}_{%$j}", xticks=0:0.2:0.8, yticks=0:0.2:0.8)
+		col > 1 && hideydecorations!(ax_j, grid=false)
+		scatter!(pullback_samps[j], color=(:black,0.1))
+	end
+	colgap!(gl, 0)
+	saveFigure("pullback_samps_024", fig)
 	fig
 end
 
@@ -1027,7 +1031,7 @@ Utils.print_latex_table(error_table); Utils.print_markdown_table(error_table)
 begin
 	hyperparam_table = (;
 		column_names=[raw"$\ell_j$", raw"$\beta_j$", raw"$n_j$", raw"$p_j$", raw"$\mathrm{rESS}$"],
-		values=reduce(vcat, hyperparam_vector(k, ["fidelity", "temper_beta", "N_eval", "num_coeff_", "rESS"])' for k in 0:5)
+		values=reduce(vcat, hyperparam_vector(k, ["fidelity", "temper_beta", "N_eval", "num_coeff_", "rESS"])' for k in 0:6)
 	)
 	Utils.print_latex_table(hyperparam_table)
 	Utils.print_markdown_table(hyperparam_table)
@@ -1209,6 +1213,8 @@ We set the tolerance closer to zero now that we think that the area of concentra
 # ╠═d462a417-8176-4d0a-bf0d-bc2f44674cba
 # ╠═a0dd3cda-6a14-4413-ac07-43f2f3648151
 # ╠═fba1f3cf-235e-42fa-bf7d-0c5cc3a486ca
+# ╠═0cef5dc9-5385-481a-86f0-69b5fa3f5f62
+# ╠═78a65061-5754-47a9-9303-1b81162f9101
 # ╠═df94eab7-9959-45b2-8d85-4162dc71059c
 # ╟─bbd1b05e-7ca6-488e-9929-2003f6589622
 # ╟─4872931a-ffd0-4289-ad55-5f62598070ee
@@ -1217,10 +1223,8 @@ We set the tolerance closer to zero now that we think that the area of concentra
 # ╟─1dbda751-822e-4b77-801c-04b1ee4b2eab
 # ╠═c8d65056-9ffb-46c9-941e-18417f4f0d0d
 # ╟─cf4ca9b1-cbb7-4cce-ada7-077db8ef899a
-# ╠═0cef5dc9-5385-481a-86f0-69b5fa3f5f62
-# ╟─c8c8e701-e9d1-41f5-9adb-9351ac0ec2f9
-# ╟─b7a4656e-a9a8-41cb-9658-eda76c8de870
-# ╠═78a65061-5754-47a9-9303-1b81162f9101
+# ╠═c8c8e701-e9d1-41f5-9adb-9351ac0ec2f9
+# ╠═b7a4656e-a9a8-41cb-9658-eda76c8de870
 # ╟─2a31cc06-05b6-4992-9637-d25db84c5f05
 # ╠═c5edd549-34de-4aae-9976-13c1615b7a15
 # ╟─7f71dc43-c794-47c2-9b9e-893c667096f9
