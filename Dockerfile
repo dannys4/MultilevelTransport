@@ -61,6 +61,10 @@ RUN apt-get install -y tmux && \
     rm -f /root/.julia/compiled/v1.10/MParT/* && \
     julia -e "using Pkg; Pkg.develop(PackageSpec(path=\"/usr/local/julia/MrHyDE\"))"
 
+RUN conda run -n mpart pip install jupyter particles && \
+    mkdir -p /root/.jupyter && \
+    echo 'c = get_config(); c.ServerApp.ip = "0.0.0.0";' >> /root/.jupyter/jupyter_lab_config.py
+
 WORKDIR /root
 
 CMD ["/bin/bash"]

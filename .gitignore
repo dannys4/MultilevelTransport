@@ -3,3 +3,7 @@
 *.mt
 *.jld2
 .vscode/**
+*.ipynb
+*-checkpoint.*
+__pycache__
+*.pkl
