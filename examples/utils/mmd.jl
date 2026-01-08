@@ -57,7 +57,7 @@ end
 struct SquaredExponentialKernel <: AbstractKernel
 	scale::Float64
 	function SquaredExponentialKernel(;length_scale=1.)
-		new(1/(2length_scale))
+		new(1/(2length_scale*length_scale))
 	end
 end
 

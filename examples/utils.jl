@@ -1,5 +1,5 @@
 module Utils
-using Distributions, FastGaussQuadrature, MParT, Random, LinearAlgebra, Optimization, OptimizationOptimisers, Dates, CairoMakie, JLD2, QuasiMonteCarlo, OptimalTransport, SparseQuadrature
+using Distributions, FastGaussQuadrature, MParT, Random, LinearAlgebra, Optimization, OptimizationOptimisers, Dates, CairoMakie, JLD2, QuasiMonteCarlo, SparseQuadrature
 
 # include("distributed_mrhyde.jl")
 

@@ -155,7 +155,7 @@ function create_mset_plot2d(saveFigure_handle, mset, level::Int)
     fig
 end
 
-function make_table_figure(save_fig_handle, IS_mean_errs, IS_cov_errs, rel_mat_mmd, rel_sqe_mmd; cols = Makie.wong_colors(), halign=:left, valign=:top, legend_nbanks=2, exclude=nothing, legend_orientation=:vertical)
+function make_table_figure(save_fig_handle, IS_mean_errs, IS_cov_errs, rel_mat_mmd, rel_sqe_mmd; cols = Makie.wong_colors(), halign=:left, valign=:top, legend_nbanks=2, exclude=nothing, legend_orientation=:vertical, create_fig = true)
 	METRICS = [:mean, :cov, :sq_mmd, :mat_mmd]
     N_METRICS = length(METRICS)
     N_steps = length(IS_mean_errs)
@@ -164,7 +164,7 @@ function make_table_figure(save_fig_handle, IS_mean_errs, IS_cov_errs, rel_mat_m
     @assert N_steps == length(rel_sqe_mmd) "Expected same number of steps for all metrics"
 
     keep_idxs = (1:N_METRICS)[METRICS .!= exclude]
-    column_names = ["RMSE", raw"F\:{o}rstner", raw"Mat\'{e}rn-1.5 MMD", "Sq. Exp. MMD"][keep_idxs]
+    column_names = ["RMSE", raw"F\"{o}rstner", raw"Mat\'{e}rn-1.5 MMD", "Sq. Exp. MMD"][keep_idxs]
     metric_labels = [L"\mathbb{E}[X]", L"\mathbb{C}\mathrm{ov}[X]", L"\mathrm{MMD}_{M_{1.5}}", L"\mathrm{MMD}_G"][keep_idxs]
     values = reduce(hcat, [IS_mean_errs,IS_cov_errs,rel_mat_mmd,rel_sqe_mmd][keep_idxs])
     group = reduce(hcat, fill(j,N_steps) for j in keep_idxs)
@@ -177,6 +177,9 @@ function make_table_figure(save_fig_handle, IS_mean_errs, IS_cov_errs, rel_mat_m
 		group,
 		category
 	)
+    if !create_fig
+        return error_table, nothing
+    end
 
 	fig = Figure(size=(800,600))
 	ax = Axis(fig[1,1], xlabel="Step", ylabel="Relative error", title=L"Error relative to prior, $\tilde{d}(\hat{\pi}_j,\pi_M)$")
@@ -187,7 +190,7 @@ function make_table_figure(save_fig_handle, IS_mean_errs, IS_cov_errs, rel_mat_m
         tellheight = false, tellwidth = false,
         margin = (10, 10, 10, 10),
         orientation = legend_orientation; halign, valign)
-    
+
 	legend.nbanks = legend_nbanks
 	save_fig_handle("error_metrics", fig)
 	error_table, fig
