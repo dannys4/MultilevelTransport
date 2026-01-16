@@ -14,7 +14,8 @@
 
 # %%
 import UQpy
-from UQpy.sampling.mcmc.DREAM import DREAM
+from UQpy.sampling.mcmc.DRAM import DRAM
+from UQpy.sampling.mcmc.Stretch import Stretch
 import numpy as np
 from scipy import linalg, stats
 import mrhyde
@@ -83,29 +84,62 @@ def run_mcmc_progress(mcmc: UQpy.sampling.mcmc.MCMC, nsamples = None, chain_len 
 
 
 # %%
-dimension, N_chains, chain_len = 2, 10, 1000
+dimension, N_chains, chain_len = 2, 20, 120
 seed = np.random.uniform(size=(N_chains, dimension))
 obs = helmholtz_observer()
 num_evals = np.zeros((1,))
 np.seterr(invalid='raise')
-dream = DREAM(
+mcmc = Stretch(
     dimension=dimension, n_chains=N_chains,
     seed=list(seed), burn_length=0,
     log_pdf_target=log_helmholtz, args_target=(obs,num_evals),
 )
+if type(mcmc) == DRAM:
+    mcmc.initial_covariance = np.eye(dimension) / (12*3)
 
 # %%
-run_mcmc_progress(dream, chain_len = chain_len)
+run_mcmc_progress(mcmc, chain_len = chain_len)
 
 # %%
-with open("/root/figs/helmholtz/mcmc.pkl", "wb") as f:
-    results = {'samples': dream.samples, 'num_evals': num_evals[0]}
+samples = mcmc.samples
+
+# %%
+with open("/root/figs/helmholtz/mcmc_stretch.pkl", "wb") as f:
+    results = {'samples': mcmc.samples, 'num_evals': int(num_evals)}
     pickle.dump(results, f)
 
 # %%
-# samples = dream.samples.reshape(-1, 2)
-# plt.scatter(samples[:,0], samples[:,1])
-# plt.gca().set_aspect(1.)
-# plt.show()
+with open("/root/figs/helmholtz/mcmc_stretch.pkl", "rb") as f:
+    results = pickle.load(f)
+    samples = results["samples"]
+    num_evals = int(results["num_evals"])
+    print(f'{num_evals} likelihood evaluations')
+
+# %%
+samples.shape
+
+# %%
+# Trace plots
+if N_chains == 1:
+    fig, axs = plt.subplots(samples.shape[2], 1, figsize=(8, 3))
+    axs = axs.reshape(1, samples.shape[2])
+else:
+    fig, axs = plt.subplots(samples.shape[1], samples.shape[2], figsize=(6, 8))
+for chain_idx in range(samples.shape[1]):
+    ax_x, ax_y = axs[chain_idx,:]
+    ax_x.set_xticks([])
+    ax_x.set_yticks([])
+    ax_y.set_xticks([])
+    ax_y.set_yticks([])
+    ax_x.plot(samples[:,chain_idx,0])
+    ax_y.plot(samples[:,chain_idx,1])
+fig.subplots_adjust(wspace=0, hspace=0)
+plt.show()
+
+# %%
+all_samps = samples.reshape(-1,2)
+plt.scatter(all_samps[:,0], all_samps[:,1], alpha=0.05)
+plt.gca().set_aspect(1.)
+plt.show()
 
 # %%

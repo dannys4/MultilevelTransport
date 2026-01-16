@@ -1174,45 +1174,6 @@ target_plot(fidelity8, temper_beta8, 8)
 # ╔═╡ abbb7f2c-083c-4db0-b111-acda22889eab
 pullback_samples(trimap8_comp, fidelity8, 8)
 
-# ╔═╡ 708f41d3-418a-4d19-bff5-b9c57b0eadc4
-# begin
-# 	fidelity9 = 3 # TODO: Fix fidelity choice fcn
-# 	while length(biasing_dists[fidelity9]) > 0 && biasing_dists[fidelity9][end] === pullback_trimap8
-# 		pop!(biasing_dists[fidelity9])
-# 		pop!(eval_dicts[fidelity9])
-# 	end
-# 	N_eval9 = 75
-# 	# Random.seed!(rng, 928489211) #TODO: Remove, just needed for now
-# 	pts9_ref = Utils.qmc_points(rng, dim, N_eval9)
-# 	pts9_targ = Inverse(trimap8_comp, zeros(0,N_eval9), pts9_ref)
-# 	logpdf_pts9 = zeros(N_eval9)
-# 	logpdf!(logpdf_pts9, pullback_trimap8, pts9_targ)
-# 	pde_eval_dict9 = Utils.pde_eval_dict_T()
-# 	@progress for j in 1:N_eval9
-# 		pde_eval = observe(obs_interfaces[fidelity9],pts9_targ[:,j])
-# 		pde_eval_dict9[pts9_targ[:,j]] = (pde_eval,logpdf_pts9[j])
-# 	end
-# 	push!(biasing_dists[fidelity9], pullback_trimap8)
-# 	push!(eval_dicts[fidelity9], pde_eval_dict9)
-# end
-
-# ╔═╡ bc16f3a5-417f-452e-817a-c2ad2ae23f3f
-# begin
-# 	temper_beta9, pts9_final, wts9_final, rESS9 = find_beta(dim, obs_noise_var, biasing_dists[fidelity9], eval_dicts[fidelity9], temper_beta8, temper_candidates, rESS_discount*rESS8, temper_thresholds[fidelity9+1])
-# 	@info "Level 9: fidelity $fidelity9, total evaluations $(length(wts9_final)), inv. temp $temper_beta9, rESS $rESS9"
-# end
-
-# ╔═╡ 61e915e3-8f6d-4fc6-95e6-35a19b69d55c
-# begin
-# 	temper_beta9 = 1.00
-# 	pts9_final, wts9_final = Utils.multiple_importance_sampling(dim, temper_beta9, obs_noise_var, biasing_dists[fidelity9], eval_dicts[fidelity9])
-# 	rESS9 = 1/(length(wts9_final)*sum(abs2,wts9_final))
-# 	@info "Step 9: fidelity $temper_beta9, total evaluations $(length(wts9_final)), rESS $rESS9"
-# end
-
-# ╔═╡ 1a41afdc-b4c9-43cc-aa00-9f082e840b79
-# create_quad_fig(pts9_final, wts9_final, 9)
-
 # ╔═╡ 5db450f1-3e81-452e-8234-fdbe22637e6d
 # begin
 # 	total_order_9 = 7
@@ -1289,39 +1250,11 @@ with_theme(my_theme, Axis=(;aspect=1., xticks=0:0.5:0.5, yticks=0:0.5:0.5, limit
 	fig
 end
 
-# ╔═╡ ab5db279-636d-441c-ac74-f0eb38d087b3
-# _,MAP_idx = findmax(pullback_logpdf7)
-
-# ╔═╡ 99ed27dc-1d21-4d0c-9399-452610ea6fc6
-begin
-	# MAP_dict = Dict(name[[1,end]]=>fine_grid_pullback[MAP_idx[j]] for (j,name) in enumerate(params))
-end
-
 # ╔═╡ 09e4d3e9-0c71-4a79-862b-e7bffc67aa69
 md"""The actual initial condition source locations are
 
 ``(x_1,y_1) = (0.45, 0.80),\quad(x_2,y_2) = (0.20,0.55)``
 """
-
-# ╔═╡ 9a4f238a-8a5a-4adf-a44f-9fe8884f4d6d
-# begin
-# 	kl_7_to_end = calculate_reverse_KL(pullback_trimap7, reference_quad_points[end], reference_quad_weights[end], reference_quad_evals[end], 1., obs_noise_var)
-# 	L"$D_{KL}(\overline{S}_7^\sharp\eta\|\pi_M) = %$kl_7_to_end"
-# end
-
-# ╔═╡ a5d1bfed-8781-4aa4-9628-2881b2d99cb0
-# begin
-# 	N_pullback7 = 5000
-# 	pullback_samps7 = Inverse(trimap7_comp, zeros(0, N_pullback7), rand(Xoshiro(280248), dim, N_pullback7))
-# 	pullback_quad7 = Inverse(trimap7_comp, zeros(0, length(reference_quad_weights[fidelity7])), reference_quad_points[fidelity7])
-# 	pullback_quads[7] = pullback_quad7
-# end
-
-# ╔═╡ b6d1242d-e468-4eaf-b3b2-305e16b85587
-# Utils.scattermat(pullback_samps7, lims=(0.,1.), opacity=0.1, markersize=5)
-
-# ╔═╡ dae7a0f7-4edd-424e-9368-9dddefb8aa93
-# mean(pullback_samps7, dims=2)[:]
 
 # ╔═╡ fc5d3f52-d1f5-4f46-a22f-9da8ea3a2df7
 N_eval_total = N_eval0+N_eval1+N_eval2+N_eval3+N_eval4+N_eval5+N_eval6+N_eval7
@@ -1360,145 +1293,6 @@ begin
 	moments_errors = [Utils.get_moments_error(quad..., ref_mean, ref_cov) for quad in zip(pts_final, wts_final)]
 	IS_mean_errs, IS_cov_errs = [[error[j] for error in moments_errors] for j in 3:4]
 end
-
-# ╔═╡ 34005596-a2bf-4a65-8b01-04d0108a7b38
-# begin
-# 	using Folds
-# 	abstract type AbstractKernel end
-
-# 	function (k::AbstractKernel)(x,y)
-# 		kernel_eval(k, x, y)
-# 	end
-	
-# 	## Kernel examples: Matern and Gaussian
-# 	function euclidean_dist(x,y)
-# 	    d = length(x)
-# 	    sq_dist = sum(1:d) do i
-# 	        abs2(x[i]-y[i])
-# 	    end
-# 	    sqrt(sq_dist)
-# 	end
-	
-# 	struct MaternKernel{D} <: AbstractKernel
-# 		length_scale::Float64
-# 		length_scale_bounds::Tuple{Float64,Float64}
-# 		nu::Float64
-# 		dist::D
-# 		function MaternKernel(;length_scale=1.0,length_scale_bounds=(1e-5,1e5),nu=1.5,dist::_D=euclidean_dist) where {_D}
-# 			new{_D}(length_scale, length_scale_bounds, nu, dist)
-# 		end
-# 	end
-	
-# 	# Replicated from scikit-learn: https://github.com/scikit-learn/scikit-learn/blob/8a2d5ffa0512873a75da608eb14832253979ec44/sklearn/gaussian_process/kernels.py#L1682
-# 	function kernel_eval(k::MaternKernel, x1::AbstractVector, x2::AbstractVector)
-# 		d = max(k.dist(x1,x2)/k.length_scale, eps())
-# 		if k.nu == 0.5
-# 			return exp(-d)
-# 		elseif k.nu == 1.5
-# 			scaled_dist = sqrt(3)*d
-# 			e_m_dist = exp(-scaled_dist)
-# 			return muladd(e_m_dist, scaled_dist, e_m_dist)
-# 		elseif k.nu == 2.5
-# 			scaled_dist = sqrt(5)*d
-# 			return (1 + scaled_dist + scaled_dist^2/3)*exp(-scaled_dist)
-# 		elseif k.nu == Inf
-# 			return exp(-d^2/2)
-# 		else
-# 			nu_scale = sqrt(2*k.nu)
-# 			scaled_dist = d*nu_scale
-# 			nu_exp = (2. ^(1. - k.nu)) / gamma(k.nu)
-# 			raised_dist = (scaled_dist) ^ nu_exp
-# 			try
-# 				return besselk(k.nu, scaled_dist)*raised_dist
-# 			catch e
-# 				@info "" x1
-# 				@info "" x2
-# 				@info "" d k.nu nu_scale scaled_dist nu_exp raised_dist
-# 				rethrow(e)
-# 			end
-# 		end
-# 	end
-	
-# 	struct SquaredExponentialKernel <: AbstractKernel
-# 		scale::Float64
-# 		function SquaredExponentialKernel(;length_scale=1.)
-# 			new(1/(2length_scale))
-# 		end
-# 	end
-	
-# 	function kernel_eval(k::SquaredExponentialKernel, x1::AbstractVector, x2::AbstractVector)
-# 		d = length(x1)
-# 		dist2 = sum(1:d) do i
-# 			abs2(x1[i]-x2[i])
-# 		end
-# 		exp(-dist2*k.scale)
-# 	end
-	
-	
-# 	function mmd(kernel_fcn, pts_X::AbstractMatrix, wts_X::AbstractVector, pts_Y::AbstractMatrix, wts_Y::AbstractVector)
-# 	    N_X, N_Y = length(wts_X), length(wts_Y)
-# 		N_max = max(N_X, N_Y)
-# 	    k_xx = Folds.sum(1:(N_X*(N_X+1))÷2) do ij
-# 	        @inbounds begin
-# 	            # Solve for j by inverting the sum formula: j*(j-1)/2 < linear_index <= j*(j+1)/2
-# 		        j = ceil(Int, (sqrt(8 * ij + 1) - 1) / 2)
-		        
-# 		        # Calculate i using the relation i = linear_index - sum of previous rows
-# 		        i = ij - (j * (j - 1)) ÷ 2
-# 	            x_i, x_j = @views pts_X[:,i], pts_X[:, j]
-# 	            (2 - (i == j)) * wts_X[i] * wts_X[j] * kernel_fcn(x_i, x_j)
-# 	        end
-# 	    end
-# 	    k_yy = Folds.sum(1:(N_Y*(N_Y+1))÷2) do ij
-# 	        @inbounds begin
-# 	            # Solve for j by inverting the sum formula: j*(j-1)/2 < linear_index <= j*(j+1)/2
-# 		        j = ceil(Int, (sqrt(8 * ij + 1) - 1) / 2)
-		        
-# 		        # Calculate i using the relation i = linear_index - sum of previous rows
-# 		        i = ij - (j * (j - 1)) ÷ 2
-# 	            y_i, y_j = @views pts_Y[:, i], pts_Y[:, j]
-# 	            (2 - (i == j)) * wts_Y[i] * wts_Y[j] * kernel_fcn(y_i, y_j)
-# 	        end
-# 	    end
-# 	    k_xy = Folds.sum(CartesianIndices((1:N_X, 1:N_Y))) do ij
-# 	        @inbounds begin    
-# 	            i, j = ij[1], ij[2]
-# 	            x_i, y_j = @views pts_X[:, i], pts_Y[:, j]
-# 	            wts_X[i] * wts_Y[j] * kernel_fcn(x_i, y_j)
-# 	        end
-# 	    end
-# 	    k_xx + k_yy - 2k_xy
-# 	end
-# 	md"### Add MMD"
-# end
-
-# ╔═╡ 51e7e9e7-1654-4f68-b197-60d4b23bdc05
-# rel_sqe_mmd, rel_mat_mmd = sqe_mmds / sqe_prior, mat_mmds / mat_prior
-
-# ╔═╡ 6321c45b-3ebb-4e2f-9662-f3facf4db438
-# begin
-# 	N_steps, N_metrics = length(pts_final), 4
-# 	cols = Makie.wong_colors()
-# 	mmd_table = (;
-# 		N_metrics=N_metrics,
-# 		metric_names = ["RMSE", "Forstner", "Squared Exponential MMD", "Matern-1.5 MMD"],
-# 		value=reduce(hcat, [IS_mean_errs,IS_cov_errs,rel_mat_mmd,rel_sqe_mmd]), 
-# 		group=reduce(hcat, fill(j,N_steps) for j in 1:N_metrics),
-# 		category=reduce(hcat, 0:N_steps-1 for _ in 1:N_metrics)
-# 	)
-# 	fig_mmd = Figure(size=(800,600))
-# 	ax_mmd = Axis(fig_mmd[1,1], xlabel="Step", ylabel="Relative error", title=L"Error relative to prior, $\frac{d(\hat{\pi}_j,\pi_M)}{d(\pi_\theta,\pi_M)}$")
-# 	barplot!(mmd_table.category[:], mmd_table.value[:], dodge=mmd_table.group[:], color=cols[mmd_table.group[:]])
-# 	fig_mmd_labels = [L"\mathbb{E}[X]", L"\mathbb{C}\mathrm{ov}[X]", L"MMD, $M_{1.5}$ kernel", L"MMD, $G$ kernel"]
-# 	fig_mmd_elements = [PolyElement(polycolor = cols[i]) for i in 1:length(fig_mmd_labels)]
-# 	legend_mmd = Legend(fig_mmd[1,1], fig_mmd_elements, fig_mmd_labels, L"Error metric$ $",
-#         tellheight = false,
-#         tellwidth = false,
-#         margin = (10, 10, 10, 10),
-#         halign = :right, valign = :top, orientation = :vertical)
-# 	legend_mmd.nbanks=2
-# 	fig_mmd
-# end
 
 # ╔═╡ 09387c8b-89c4-4106-9f52-221961171fb4
 begin
@@ -1712,7 +1506,7 @@ end
 # ╟─3d8dc5fe-1829-46db-9217-18ca44bbd186
 # ╟─513cfda0-4736-4428-96ab-6bb326e6beee
 # ╟─26beb364-5048-4780-831c-bb058ab5cdd1
-# ╠═da4dc58d-3e6e-4b2c-a889-a446d4327cf8
+# ╟─da4dc58d-3e6e-4b2c-a889-a446d4327cf8
 # ╠═5bb4379d-7167-4953-b837-43e5464d02a8
 # ╠═b5c7b1db-9e2a-414e-9385-2a60669fbea9
 # ╟─c5a9edb8-0e3a-4e0c-951a-20cecb6e52a4
@@ -1793,17 +1587,13 @@ end
 # ╠═113ac1d4-e9b9-437c-9144-7b20aa4fbb02
 # ╠═1b1dea63-9e14-49a8-9b4e-1500734201d9
 # ╠═9ee45e12-42d6-4bc0-a3cc-e5f56c98b519
-# ╠═f7a9e61b-057a-486d-9c3a-ea766edae47c
+# ╟─f7a9e61b-057a-486d-9c3a-ea766edae47c
 # ╠═18ede938-1211-4702-81e1-60f38ab75e18
 # ╠═7fdbc8a7-783e-451c-9301-5afe250fbc42
 # ╠═80991587-e0f7-4b86-b544-a4877482dfee
 # ╠═9e18f0c9-172a-4c95-b5e8-fface8db164d
 # ╠═4309800b-5279-460b-8449-68601d61a228
-# ╠═abbb7f2c-083c-4db0-b111-acda22889eab
-# ╟─708f41d3-418a-4d19-bff5-b9c57b0eadc4
-# ╟─bc16f3a5-417f-452e-817a-c2ad2ae23f3f
-# ╟─61e915e3-8f6d-4fc6-95e6-35a19b69d55c
-# ╟─1a41afdc-b4c9-43cc-aa00-9f082e840b79
+# ╟─abbb7f2c-083c-4db0-b111-acda22889eab
 # ╟─5db450f1-3e81-452e-8234-fdbe22637e6d
 # ╟─12866a28-45cd-4f6b-9060-c0ac87fc6043
 # ╟─9b8c6aaf-85e8-41d8-9b21-835e62b9e076
@@ -1811,20 +1601,11 @@ end
 # ╟─b8aec172-300e-4c6a-9e17-c41d7c7e78a8
 # ╟─4f31032b-bc4a-4234-8d8e-4bed81e0375b
 # ╟─c8891fd2-9818-4b96-9c50-5c0359666001
-# ╠═ab5db279-636d-441c-ac74-f0eb38d087b3
-# ╠═99ed27dc-1d21-4d0c-9399-452610ea6fc6
 # ╟─09e4d3e9-0c71-4a79-862b-e7bffc67aa69
-# ╟─9a4f238a-8a5a-4adf-a44f-9fe8884f4d6d
-# ╟─a5d1bfed-8781-4aa4-9628-2881b2d99cb0
-# ╟─b6d1242d-e468-4eaf-b3b2-305e16b85587
-# ╟─dae7a0f7-4edd-424e-9368-9dddefb8aa93
 # ╠═fc5d3f52-d1f5-4f46-a22f-9da8ea3a2df7
 # ╠═e01ef9f5-9129-47b1-a0bb-04343c8804fe
 # ╠═3778e110-e29f-44de-ae88-42ab053ae49e
 # ╠═bcd3ce1b-fb0a-411c-9874-00c7a38b5c50
-# ╟─34005596-a2bf-4a65-8b01-04d0108a7b38
-# ╟─51e7e9e7-1654-4f68-b197-60d4b23bdc05
-# ╟─6321c45b-3ebb-4e2f-9662-f3facf4db438
 # ╠═09387c8b-89c4-4106-9f52-221961171fb4
 # ╠═ccf308f4-387e-4009-8a31-98cbb7875d80
 # ╟─e4b47b8c-8e64-4753-8740-5308616c53de
@@ -1833,4 +1614,4 @@ end
 # ╟─f8289393-2c1e-48dc-bacb-908754e8c58b
 # ╟─594a07d2-1567-40a3-be99-0c69de1adc3f
 # ╠═13a0969b-73d7-4e4b-a924-08341f68d5ac
-# ╠═16039b37-9f76-474f-aeeb-9597b9fd871d
+# ╟─16039b37-9f76-474f-aeeb-9597b9fd871d

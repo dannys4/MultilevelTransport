@@ -162,6 +162,16 @@ pullback_pts = {file[ref][()][0]:file[file[ref][()][1]][()] for ref in file[file
 pullback_wts = {file[ref][()][0]:file[file[ref][()][1]][()] for ref in file[file['wts_dict'][()][0]][()]}
 
 # %%
+with open("/root/figs/helmholtz/mcmc_stretch.pkl", "rb") as f:
+    mcmc_f = pickle.load(f)
+    mcmc_samples = mcmc_f["samples"]
+
+# %%
+mcmc_samples_pts = mcmc_samples[10:-10:5]
+num_evals = np.unique(mcmc_samples[:max_mcmc_sample_idx].reshape(-1,2), axis=0).shape[0]
+mcmc_samples_pts.shape, np.prod(mcmc_samples_pts.shape[:2]), num_evals
+
+# %%
 log_evidence = special.logsumexp(a=log_likely[:], b=wts[:])
 poster_eval = np.exp(log_likely - log_evidence)
 # quadrature for true posterior
@@ -174,6 +184,8 @@ wts_prior = wts.flatten()
 pts_smc = alg.X.theta
 wts_smc = alg.wgts.W
 wts_smc /= wts_smc.sum()
+# quadrature from MCMC
+pts_mcmc = mcmc_samples_pts.reshape(-1, 2)
 # quadrature from transport map
 pts_tm = pullback_pts[len(pullback_pts) - 1]
 wts_tm = pullback_wts[len(pullback_pts) - 1]
@@ -181,12 +193,20 @@ sqexp_smc = mmd.mmd(pts_truth, pts_smc, mmd.sqexp_kernel_matrix, 5e-2, wts_truth
 matern_smc = mmd.mmd(pts_truth, pts_smc, mmd.matern15_kernel_matrix, 5e-2, wts_truth, wts_smc)
 sqexp_tm = mmd.mmd(pts_truth, pts_tm, mmd.sqexp_kernel_matrix, 5e-2, wts_truth, wts_tm)
 matern_tm = mmd.mmd(pts_truth, pts_tm, mmd.matern15_kernel_matrix, 5e-2, wts_truth, wts_tm)
+sqexp_mcmc = mmd.mmd(pts_truth, pts_mcmc, mmd.sqexp_kernel_matrix, 5e-2, wts_truth)
+matern_mcmc = mmd.mmd(pts_truth, pts_mcmc, mmd.matern15_kernel_matrix, 5e-2, wts_truth)
 sqexp_prior = mmd.mmd(pts_truth, pts_prior, mmd.sqexp_kernel_matrix, 5e-2, wts_truth, wts_prior)
 matern_prior = mmd.mmd(pts_truth, pts_prior, mmd.matern15_kernel_matrix, 5e-2, wts_truth, wts_prior)
 sqexp_smc_post = sqexp_smc / sqexp_prior
 matern_smc_post = matern_smc / matern_prior
+sqexp_mcmc_post = sqexp_mcmc / sqexp_prior
+matern_mcmc_post = matern_mcmc / matern_prior
 sqexp_tm_post = sqexp_tm / sqexp_prior
 matern_tm_post = matern_tm / matern_prior
 
 # %%
-print("Sq Exp error: SMC {}, Transport {}\nMatern error: SMC {}, Transport {}".format(sqexp_smc_post, sqexp_tm_post, matern_smc_post, matern_tm_post))
+print("Sq Exp error: SMC {}, Transport {}, MCMC {}\nMatern error: SMC {}, Transport {}, MCMC {}".format(
+    sqexp_smc_post, sqexp_tm_post, sqexp_mcmc_post, matern_smc_post, matern_tm_post, matern_mcmc_post
+))
+
+# %%
