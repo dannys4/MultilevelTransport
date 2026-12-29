@@ -12,3 +12,5 @@ __pycache__
 *.csv
 *.failed
 *.tar.gz
+*.md
+!README.md
