@@ -7,3 +7,8 @@
 *-checkpoint.*
 __pycache__
 *.pkl
+*.log
+*.png
+*.csv
+*.failed
+*.tar.gz
